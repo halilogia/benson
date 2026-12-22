@@ -100,7 +100,8 @@ public sealed class CloudSttClient
         string apiKey,
         string wakeWord = "benson",
         string? contextPrompt = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        string language = "en")
     {
         var endpointUri = mode.CloudEndpointUri();
         string? model = mode.CloudModelId();
@@ -121,7 +122,7 @@ public sealed class CloudSttClient
         string promptHint = trimmedPrompt.Length > 0
             ? (trimmedPrompt.Length <= 480 ? trimmedPrompt : trimmedPrompt[..480])
             : $"Voice command for {wakeWord} {HostPlatform.OsName} assistant.";
-        byte[] body = BuildMultipartBody(wavData, model, "en", promptHint, boundary);
+        byte[] body = BuildMultipartBody(wavData, model, language, promptHint, boundary);
 
         using var req = new HttpRequestMessage(HttpMethod.Post, endpointUri)
         {
@@ -403,7 +404,8 @@ public sealed class CloudSttClient
         }
 
         AppendField("model", model);
-        AppendField("language", language);
+        if (!string.IsNullOrWhiteSpace(language) && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase))
+            AppendField("language", language.Trim().ToLowerInvariant());
         AppendField("response_format", "json");
         AppendField("temperature", "0");
         if (!string.IsNullOrEmpty(prompt))

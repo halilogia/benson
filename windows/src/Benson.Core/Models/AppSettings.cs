@@ -20,6 +20,7 @@ public sealed class AppSettings
     public bool UpdateQuestionAsked { get; set; } = false;
     public DarianVoiceChoice VoiceReplyChoice { get; set; } = DarianVoiceChoice.Off;
     public STTProviderMode SttMode { get; set; } = STTProviderMode.Earlybird;
+    public string SttLanguage { get; set; } = "tr";
     public ParakeetModelChoice? ParakeetModelChoice { get; set; } = null;
     public int ScreenshotHistoryTurns { get; set; } = 3;
     public bool PreferActiveWindowCrop { get; set; } = false;
@@ -228,6 +229,7 @@ public static class SettingsStore
     {
         if (s.ProviderChoice == LLMProviderChoice.Auto || !Enum.IsDefined(s.ProviderChoice)) s.ProviderChoice = LLMProviderChoice.Anthropic;
         if (!Enum.IsDefined(s.SttMode)) s.SttMode = STTProviderMode.Earlybird;
+        s.SttLanguage = string.IsNullOrWhiteSpace(s.SttLanguage) ? "tr" : s.SttLanguage.Trim().ToLowerInvariant();
         if (!Enum.IsDefined(s.CustomCoordinateSpace)) s.CustomCoordinateSpace = ModelCoordinateSpace.Auto;
         if (s.ParakeetModelChoice is { } pk && !Enum.IsDefined(pk)) s.ParakeetModelChoice = null;
         s.ScreenshotHistoryTurns = Math.Clamp(s.ScreenshotHistoryTurns, 1, 10);

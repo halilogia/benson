@@ -575,6 +575,7 @@ public sealed class AppState : INotifyPropertyChanged
         }
     }
     public STTProviderMode SttMode { get => _settings.SttMode; set { if (_settings.SttMode != value) { _settings.SttMode = value; Persist(); OnPropertyChanged(); } } }
+    public string SttLanguage { get => _settings.SttLanguage; set { var v = string.IsNullOrWhiteSpace(value) ? "tr" : value.Trim().ToLowerInvariant(); if (!string.Equals(_settings.SttLanguage, v, StringComparison.Ordinal)) { _settings.SttLanguage = v; Persist(); OnPropertyChanged(); } } }
     private ParakeetModelChoice _parakeetModelChoice = ParakeetModelChoice.EnglishV2;
     public ParakeetModelChoice ParakeetModelChoice
     {

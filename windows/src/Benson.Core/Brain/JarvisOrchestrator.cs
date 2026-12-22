@@ -4038,6 +4038,100 @@ public sealed class JarvisOrchestrator : IDisposable
         // Open / close single-step
         if (VoiceCommandParsers.IsSingleStepCommand(raw))
         {
+            // Fast-path Turkish open/close commands (e.g. "youtube aç", "youtubu aç", "not defteri aç", "youtube kapat") at $0 / ~20ms.
+            if (TryExtractTurkishOpenCloseTarget(low, out bool trIsClose, out string trTarget) &&
+                trTarget.Length > 0 &&
+                trTarget.Split(' ', StringSplitOptions.RemoveEmptyEntries).Length <= 3 &&
+                VoiceCommandParsers.ResolveSiteOrAppTarget(trTarget) is { } trResolved)
+            {
+                var front = _ax.GetFrontmostApp();
+                var (tainted, allowed) = SnapshotWebTaint();
+                bool privacyEnabled = _state.EnablePrivacyShield;
+                if (!trIsClose)
+                {
+                    if (trResolved.Kind == SpeculativeTargetKind.Url)
+                    {
+                        if (SafetyGate.TryNormalizeHttpUrl(trResolved.Value, out var normUri) && normUri is not null &&
+                            !ContainsSecretRawOrUnescaped(trResolved.Value) && !ContainsSecretRawOrUnescaped(normUri.AbsoluteUri))
+                        {
+                            var risk = SafetyGate.EvaluateRisk(
+                                new ActionStep { Op = "open_url", Url = normUri.AbsoluteUri },
+                                front.AppName, front.ProcessName,
+                                excludedAppNames: excluded, webTainted: tainted, allowedWebHosts: allowed,
+                                frontmostPid: front.Pid, privacyShieldEnabled: privacyEnabled);
+                            if (risk is { HardBlocked: true }) { _state.ShowReply($"Blocked: {risk.Reason}", 4.0); return true; }
+                            if (risk is null)
+                            {
+                                lock (_lock) _sessionWebTainted = true;
+                                var r = await _tools.OpenUrlAsync(normUri.AbsoluteUri, !_state.BackgroundModeEnabled, _state.EnableShellAndScripts, _state.EnableBrowserCdp ? _state.CdpPort : null, ct).ConfigureAwait(false);
+                                if (r.Ok) { RecordTier0(raw, $"opened {normUri.AbsoluteUri}"); return true; }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var canonical = BrowserUrlHelpers.CanonicalAppName(trResolved.Value);
+                        if (IsAppProtectedOrPrivacyBlocked(canonical, canonical, 0, excluded))
+                        {
+                            _state.ShowReply($"Blocked: cannot open protected app ({canonical})", 4.0);
+                            return true;
+                        }
+                        var risk = SafetyGate.EvaluateRisk(
+                            new ActionStep { Op = "open_app", Target = canonical },
+                            front.AppName, front.ProcessName,
+                            excludedAppNames: excluded, webTainted: tainted, allowedWebHosts: allowed,
+                            frontmostPid: front.Pid, privacyShieldEnabled: privacyEnabled);
+                        if (risk is { HardBlocked: true }) { _state.ShowReply($"Blocked: {risk.Reason}", 4.0); return true; }
+                        if (risk is null)
+                        {
+                            var r = await _tools.OpenAppAsync(canonical, excluded, ct).ConfigureAwait(false);
+                            if (r.Ok) { RecordTier0(raw, $"opened {canonical}"); return true; }
+                        }
+                    }
+                }
+                else
+                {
+                    if (trResolved.Kind == SpeculativeTargetKind.Url)
+                    {
+                        if (SafetyGate.TryNormalizeHttpUrl(trResolved.Value, out var normUri) && normUri is not null &&
+                            !ContainsSecretRawOrUnescaped(trResolved.Value) && !ContainsSecretRawOrUnescaped(normUri.AbsoluteUri))
+                        {
+                            var risk = SafetyGate.EvaluateRisk(
+                                new ActionStep { Op = "open_url", Url = normUri.AbsoluteUri },
+                                front.AppName, front.ProcessName,
+                                excludedAppNames: excluded, webTainted: tainted, allowedWebHosts: allowed,
+                                frontmostPid: front.Pid, privacyShieldEnabled: privacyEnabled);
+                            if (risk is { HardBlocked: true }) { _state.ShowReply($"Blocked: {risk.Reason}", 4.0); return true; }
+                            if (risk is null)
+                            {
+                                var r = await _tools.CloseBrowserTabAsync(normUri.AbsoluteUri, _state.EnableShellAndScripts, _state.EnableBrowserCdp ? _state.CdpPort : null, ct).ConfigureAwait(false);
+                                if (r.Ok) { RecordTier0(raw, $"closed {normUri.AbsoluteUri}"); return true; }
+                            }
+                        }
+                    }
+                    else
+                    {
+                        var canonical = BrowserUrlHelpers.CanonicalAppName(trResolved.Value);
+                        if (IsAppProtectedOrPrivacyBlocked(canonical, canonical, 0, excluded))
+                        {
+                            _state.ShowReply($"Blocked: cannot close protected app ({canonical})", 4.0);
+                            return true;
+                        }
+                        var risk = SafetyGate.EvaluateRisk(
+                            new ActionStep { Op = "close_app", Target = canonical },
+                            front.AppName, front.ProcessName,
+                            excludedAppNames: excluded, webTainted: tainted, allowedWebHosts: allowed,
+                            frontmostPid: front.Pid, privacyShieldEnabled: privacyEnabled);
+                        if (risk is { HardBlocked: true }) { _state.ShowReply($"Blocked: {risk.Reason}", 4.0); return true; }
+                        if (risk is null)
+                        {
+                            var r = await _tools.CloseAppAsync(canonical, excluded, ct).ConfigureAwait(false);
+                            if (r.Ok) { RecordTier0(raw, $"closed {canonical}"); return true; }
+                        }
+                    }
+                }
+            }
+
             string[] openPrefixes = ["open up ", "open ", "go onto ", "go on ", "go to ", "head to ", "navigate to ", "take me to ", "switch to ", "pull up ", "bring up ", "launch ", "start ", "visit ", "show me ", "get on "];
             foreach (var p in openPrefixes)
             {
@@ -4195,6 +4289,92 @@ public sealed class JarvisOrchestrator : IDisposable
         foreach (var suf in suffixes)
             if (t.EndsWith(suf, StringComparison.Ordinal)) t = t[..^suf.Length];
         return t.Trim();
+    }
+
+    private static bool TryExtractTurkishOpenCloseTarget(string low, out bool isClose, out string target)
+    {
+        isClose = false;
+        target = string.Empty;
+        var s = low.Trim().TrimEnd('.', '!', '?');
+        if (s.Length == 0) return false;
+
+        // Avoid hijacking multi-part commands (e.g. "youtube aç ve müzik ara").
+        string[] stopWords = [" ve ", " sonra ", " ardından ", " arama ", " ara", " yaz", " gönder"];
+        foreach (var sw in stopWords)
+            if (s.Contains(sw, StringComparison.Ordinal)) return false;
+
+        string[] closeSuffixes =
+        [
+            " kapatır mısın", " kapatir misin", " kapatsana", " kapat", " kapa", " çık", " cik"
+        ];
+        string[] openSuffixes =
+        [
+            " açar mısın", " acar misin", " açsana", " acsana", " başlatır mısın", " başlat", " baslat", " aç", " ac", " git"
+        ];
+
+        string? stem = null;
+        foreach (var suf in closeSuffixes)
+        {
+            if (s.EndsWith(suf, StringComparison.Ordinal))
+            {
+                isClose = true;
+                stem = s[..^suf.Length].Trim();
+                break;
+            }
+        }
+        if (stem is null)
+        {
+            foreach (var suf in openSuffixes)
+            {
+                if (s.EndsWith(suf, StringComparison.Ordinal))
+                {
+                    isClose = false;
+                    stem = s[..^suf.Length].Trim();
+                    break;
+                }
+            }
+        }
+        if (string.IsNullOrWhiteSpace(stem)) return false;
+
+        // Strip trailing Turkish accusative/dative suffixes (e.g. "youtube'u", "chrome'a", "not defterini").
+        stem = stem.Trim('\'', '’', '"');
+        foreach (var apos in new[] { "'", "’" })
+        {
+            int idx = stem.LastIndexOf(apos, StringComparison.Ordinal);
+            if (idx > 0 && idx >= stem.Length - 4)
+                stem = stem[..idx].Trim();
+        }
+        string[] trailingWords = [" uygulamasını", " uygulamasini", " uygulaması", " sitesini", " sitesi", " sekmesini", " penceresini"];
+        foreach (var tw in trailingWords)
+            if (stem.EndsWith(tw, StringComparison.Ordinal))
+                stem = stem[..^tw.Length].Trim();
+
+        // Map Turkish names/typos to canonical English names understood by ResolveSiteOrAppTarget.
+        target = stem switch
+        {
+            "youtubu" or "youtupu" or "yutub" or "yutubu" or "youtube" or "youtubeu" => "youtube",
+            "chrome" or "chromeu" or "krome" or "tarayıcı" or "tarayici" or "tarayıcıyı" => "chrome",
+            "not defteri" or "not defterini" or "notepad" => "notepad",
+            "hesap makinesi" or "hesap makinesini" or "calculator" => "calculator",
+            "dosya gezgini" or "dosya gezginini" or "explorer" or "dosyalar" => "explorer",
+            "ayarlar" or "ayarları" or "ayarlari" or "settings" => "settings",
+            "görev yöneticisi" or "gorev yoneticisi" or "görev yöneticisini" or "task manager" => "task manager",
+            "terminal" or "terminali" or "komut satırı" or "komut istemi" => "terminal",
+            "spotify" or "spotifyı" or "spotifyi" => "spotify",
+            "discord" or "discordu" => "discord",
+            "whatsapp" or "whatsappı" or "whatsappi" or "watsap" => "whatsapp",
+            "github" or "githubı" or "githubi" => "github",
+            "gmail" or "gmaili" or "eposta" or "e-posta" => "gmail",
+            "google" or "googleı" or "googlei" => "google",
+            "chatgpt" or "chatgpti" => "chatgpt",
+            _ => stem
+        };
+
+        // Block dangerous shutdown-style targets from close fast-path.
+        if (isClose && target is "bilgisayar" or "bilgisayarı" or "pc" or "sistem" or "windows")
+            return false;
+
+        return target.Length > 0;
     }
 
     private async Task<string?> ConsumeMatchingPreOpenAsync(string command)

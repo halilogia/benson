@@ -2327,7 +2327,7 @@ public sealed class WakeAndSttController : IDisposable
                     }
                     var localCt = localCts.Token;
                     Task<(string Text, int LatencyMs, string Label)?>? speculativeCloud = cloudChoice is { } choice
-                        ? TranscribeWithCloudAsync(pcmSnapshot, choice.Mode, choice.ApiKey, wakeWord, wasWakeCaptured, cloudPrompt, localCt)
+                        ? TranscribeWithCloudAsync(pcmSnapshot, choice.Mode, choice.ApiKey, wakeWord, wasWakeCaptured, cloudPrompt, _appState.SttLanguage, localCt)
                         : null;
                     Task<(string Text, int LatencyMs)?>? speculativeParakeet = cachedWantsParakeet
                         ? TranscribeWithParakeetAsync(pcmSnapshot, wakeWord, wasWakeCaptured, localCt)
@@ -2383,7 +2383,7 @@ public sealed class WakeAndSttController : IDisposable
                     {
                         cloudPrompt ??= CurrentSttContext(wakeWord).CloudPrompt;
                         refinedResult = await TranscribeWithCloudAsync(
-                            pcmSnapshot, lateCloud.Mode, lateCloud.ApiKey, wakeWord, wasWakeCaptured, cloudPrompt, localCt).ConfigureAwait(false);
+                            pcmSnapshot, lateCloud.Mode, lateCloud.ApiKey, wakeWord, wasWakeCaptured, cloudPrompt, _appState.SttLanguage, localCt).ConfigureAwait(false);
                     }
 
                     if (refinedResult is null)
@@ -2526,7 +2526,7 @@ public sealed class WakeAndSttController : IDisposable
                     else if (!string.IsNullOrEmpty(chosenBackend.ApiKey))
                     {
                         var cloud = await TranscribeWithCloudAsync(
-                            pcmSnapshot, chosenBackend.Mode, chosenBackend.ApiKey, wakeWord, wasWakeCaptured, cloudPrompt, ct).ConfigureAwait(false);
+                            pcmSnapshot, chosenBackend.Mode, chosenBackend.ApiKey, wakeWord, wasWakeCaptured, cloudPrompt, _appState.SttLanguage, ct).ConfigureAwait(false);
                         if (cloud is { } c) refined = (c.Text, c.LatencyMs);
                     }
 
@@ -2736,6 +2736,7 @@ public sealed class WakeAndSttController : IDisposable
         string wakeWord,
         bool capturedViaWakeWord,
         string? contextPrompt,
+        string language,
         CancellationToken ct)
     {
         var raw = await CloudSttClient.Shared.TranscribeAsync(
@@ -2744,7 +2745,8 @@ public sealed class WakeAndSttController : IDisposable
             apiKey,
             wakeWord,
             contextPrompt,
-            ct).ConfigureAwait(false);
+            ct,
+            language).ConfigureAwait(false);
         if (raw is not { } cloud) return null;
         var cleaned = CleanRefinedTranscript(cloud.Text, wakeWord, capturedViaWakeWord);
         return cleaned.Length > 0 ? (cleaned, cloud.LatencyMs, mode.ShortLabel()) : null;

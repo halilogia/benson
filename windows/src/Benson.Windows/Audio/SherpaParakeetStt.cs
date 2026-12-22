@@ -930,18 +930,36 @@ public sealed class SherpaParakeetStt : IParakeetStt
             }
 
             var cfg = new OfflineRecognizerConfig();
-            cfg.FeatConfig.SampleRate = 16000;
-            // Both parakeet-tdt-0.6b-v2 and v3 FastConformer expect 128 log-mel filterbank bins.
-            cfg.FeatConfig.FeatureDim = spec.FeatureDim;
-            cfg.ModelConfig.Transducer.Encoder = Path.Combine(dir, "encoder.int8.onnx");
-            cfg.ModelConfig.Transducer.Decoder = Path.Combine(dir, "decoder.int8.onnx");
-            cfg.ModelConfig.Transducer.Joiner = Path.Combine(dir, "joiner.int8.onnx");
-            cfg.ModelConfig.Tokens = Path.Combine(dir, "tokens.txt");
-            cfg.ModelConfig.ModelType = "nemo_transducer";
-            cfg.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-            cfg.ModelConfig.Provider = "cpu";
-            cfg.ModelConfig.Debug = 0;
-            cfg.DecodingMethod = "greedy_search";
+            if (TryResolveLocalTurkishWhisper(out var wEncoder, out var wDecoder, out var wTokens))
+            {
+                cfg.FeatConfig.SampleRate = 16000;
+                cfg.FeatConfig.FeatureDim = 80;
+                cfg.ModelConfig.Whisper.Encoder = wEncoder;
+                cfg.ModelConfig.Whisper.Decoder = wDecoder;
+                cfg.ModelConfig.Whisper.Language = "tr";
+                cfg.ModelConfig.Whisper.Task = "transcribe";
+                cfg.ModelConfig.Tokens = wTokens;
+                cfg.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+                cfg.ModelConfig.Provider = "cpu";
+                cfg.ModelConfig.Debug = 0;
+                cfg.DecodingMethod = "greedy_search";
+                _log?.Invoke($"Local Turkish Whisper loaded from {Path.GetDirectoryName(wEncoder)}");
+            }
+            else
+            {
+                cfg.FeatConfig.SampleRate = 16000;
+                // Both parakeet-tdt-0.6b-v2 and v3 FastConformer expect 128 log-mel filterbank bins.
+                cfg.FeatConfig.FeatureDim = spec.FeatureDim;
+                cfg.ModelConfig.Transducer.Encoder = Path.Combine(dir, "encoder.int8.onnx");
+                cfg.ModelConfig.Transducer.Decoder = Path.Combine(dir, "decoder.int8.onnx");
+                cfg.ModelConfig.Transducer.Joiner = Path.Combine(dir, "joiner.int8.onnx");
+                cfg.ModelConfig.Tokens = Path.Combine(dir, "tokens.txt");
+                cfg.ModelConfig.ModelType = "nemo_transducer";
+                cfg.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+                cfg.ModelConfig.Provider = "cpu";
+                cfg.ModelConfig.Debug = 0;
+                cfg.DecodingMethod = "greedy_search";
+            }
 
             created = new OfflineRecognizer(cfg);
             bool keep;
@@ -1007,8 +1025,39 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private static float[] PrepareAudioForParakeet(short[] pcm16k) =>
         SttAudioHelpers.PrepareParakeetAudio(pcm16k, MinPaddedSamples, TrailingSilenceSamples, MaxSamples);
 
+    private static string LocalTurkishWhisperDirectory =>
+        Path.Combine(BensonPaths.ModelsDirectory, "whisper-tr");
+
+    private static bool TryResolveLocalTurkishWhisper(out string encoder, out string decoder, out string tokens)
+    {
+        encoder = string.Empty;
+        decoder = string.Empty;
+        tokens = string.Empty;
+        try
+        {
+            string dir = LocalTurkishWhisperDirectory;
+            if (!Directory.Exists(dir)) return false;
+
+            string? enc = Directory.EnumerateFiles(dir, "*encoder*.int8.onnx").FirstOrDefault()
+                       ?? Directory.EnumerateFiles(dir, "*encoder*.onnx").FirstOrDefault();
+            string? dec = Directory.EnumerateFiles(dir, "*decoder*.int8.onnx").FirstOrDefault()
+                       ?? Directory.EnumerateFiles(dir, "*decoder*.onnx").FirstOrDefault();
+            string? tok = Directory.EnumerateFiles(dir, "*tokens*.txt").FirstOrDefault();
+            if (enc is null || dec is null || tok is null) return false;
+
+            encoder = enc;
+            decoder = dec;
+            tokens = tok;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static bool CheckModelsExistOnDisk(ParakeetModelChoice choice) =>
-        BensonPaths.IsParakeetModelInstalled(choice);
+        TryResolveLocalTurkishWhisper(out _, out _, out _) || BensonPaths.IsParakeetModelInstalled(choice);
 
     public void Dispose()
     {
