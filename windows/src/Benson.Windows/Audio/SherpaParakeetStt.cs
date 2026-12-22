@@ -25,11 +25,14 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private const bool RequireVerifiedSha256 = true;
     public const string ExpectedV2ArchiveSha256 = "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714";
     public const string ExpectedArchiveSha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1";
+    public const string ExpectedTurkishWhisperArchiveSha256 = "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de";
 
     private const string V2ArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2";
     private const string V2ExpectedArchiveDir = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
     private const string ArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
     private const string ExpectedArchiveDir = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
+    private const string TurkishWhisperArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2";
+    private const string TurkishWhisperExpectedArchiveDir = "sherpa-onnx-whisper-base";
 
     private readonly record struct ModelSpec(
         ParakeetModelChoice Choice,
@@ -44,6 +47,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
     {
         ParakeetModelChoice.EnglishV2 => new(
             ParakeetModelChoice.EnglishV2, V2ArchiveUrl, V2ExpectedArchiveDir, ExpectedV2ArchiveSha256, 128, "Parakeet v2", "~460 MB"),
+        ParakeetModelChoice.TurkishWhisper => new(
+            ParakeetModelChoice.TurkishWhisper, TurkishWhisperArchiveUrl, TurkishWhisperExpectedArchiveDir, ExpectedTurkishWhisperArchiveSha256, 80, "Whisper TR", "~198 MB"),
         _ => new(
             ParakeetModelChoice.MultilingualV3, ArchiveUrl, ExpectedArchiveDir, ExpectedArchiveSha256, 128, "Parakeet v3", "~640 MB")
     };
@@ -65,7 +70,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
         "release-assets.githubusercontent.com"
     };
 
-    private static string[] RequiredFiles => BensonPaths.ParakeetRequiredFiles;
+    private static string[] RequiredFilesFor(ParakeetModelChoice choice) => BensonPaths.RequiredFilesFor(choice);
 
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _downloadGate = new(1, 1);
@@ -316,7 +321,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 status?.Report($"Parakeet archive inspection failed (exit {listResult.ExitCode}): {listResult.Stderr.Trim()}");
                 return false;
             }
-            if (!ValidateTarListing(listResult.Stdout, spec.ExpectedDir, out string validationError))
+            string[] requiredFiles = RequiredFilesFor(spec.Choice);
+            if (!ValidateTarListing(listResult.Stdout, spec.ExpectedDir, requiredFiles, out string validationError))
             {
                 status?.Report($"Parakeet archive rejected: {validationError}");
                 return false;
@@ -325,7 +331,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
             status?.Report($"Extracting {spec.ShortName} model files...");
             Directory.CreateDirectory(stagingDir);
             var extractArgs = new List<string> { "--no-same-owner", "--no-same-permissions", "-xjf", tempArchive, "-C", stagingDir };
-            foreach (string req in RequiredFiles)
+            foreach (string req in requiredFiles)
             {
                 extractArgs.Add(expectedDirSlash + req);
             }
@@ -365,7 +371,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 return false;
             }
 
-            foreach (string file in RequiredFiles)
+            foreach (string file in requiredFiles)
             {
                 var fi = new FileInfo(Path.Combine(stagedModelDir, file));
                 if (!fi.Exists || fi.Length == 0 || (fi.Attributes & FileAttributes.ReparsePoint) != 0)
@@ -596,7 +602,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
         return (Encoding.UTF8.GetString(ms.GetBuffer(), 0, (int)ms.Length), truncated);
     }
 
-    private static bool ValidateTarListing(string listing, string expectedArchiveDir, out string error)
+    private static bool ValidateTarListing(string listing, string expectedArchiveDir, string[] requiredFiles, out string error)
     {
         string expectedArchiveDirSlash = expectedArchiveDir + "/";
         var seenFiles = new HashSet<string>(StringComparer.Ordinal);
@@ -661,13 +667,13 @@ public sealed class SherpaParakeetStt : IParakeetStt
             }
 
             string fileName = entryPath[expectedArchiveDirSlash.Length..];
-            if (RequiredFiles.Contains(fileName, StringComparer.Ordinal))
+            if (requiredFiles.Contains(fileName, StringComparer.Ordinal))
             {
                 seenFiles.Add(fileName);
             }
         }
 
-        if (!sawAnyEntry || seenFiles.Count != RequiredFiles.Length)
+        if (!sawAnyEntry || seenFiles.Count != requiredFiles.Length)
         {
             error = "missing one or more required model files";
             return false;
@@ -1058,6 +1064,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
     private bool IsLocalTurkishWhisperEnabledAndInstalled()
     {
+        if (ActiveModelChoice == ParakeetModelChoice.TurkishWhisper)
+            return TryResolveLocalTurkishWhisper(out _, out _, out _);
         string lang = CloudSttClient.NormalizeLanguageTag(_preferredLanguage?.Invoke());
         if (string.Equals(lang, "en", StringComparison.Ordinal))
             return false;

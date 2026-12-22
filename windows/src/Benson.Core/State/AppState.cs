@@ -488,6 +488,8 @@ public sealed class AppState : INotifyPropertyChanged
         if (hasV3Cached && !hasV2Cached) return ParakeetModelChoice.MultilingualV3;
         if (hasV2Cached) return ParakeetModelChoice.EnglishV2;
         var lang = (preferredLanguage ?? string.Empty).Trim().ToLowerInvariant();
+        if (lang.StartsWith("tr", StringComparison.Ordinal))
+            return ParakeetModelChoice.TurkishWhisper;
         if (lang.Length > 0 && !lang.StartsWith("en", StringComparison.Ordinal))
             return ParakeetModelChoice.MultilingualV3;
         return ParakeetModelChoice.EnglishV2;

@@ -111,6 +111,16 @@ public static class BensonPaths
         "tokens.txt"
     ];
 
+    public static readonly string[] TurkishWhisperRequiredFiles =
+    [
+        "base-encoder.int8.onnx",
+        "base-decoder.int8.onnx",
+        "base-tokens.txt"
+    ];
+
+    public static string[] RequiredFilesFor(ParakeetModelChoice choice) =>
+        choice == ParakeetModelChoice.TurkishWhisper ? TurkishWhisperRequiredFiles : ParakeetRequiredFiles;
+
     public static string ParakeetModelDirectoryFor(ParakeetModelChoice choice) =>
         Path.Combine(ModelsDirectory, choice.ArchiveDirectoryName());
 
@@ -123,7 +133,7 @@ public static class BensonPaths
         {
             string dir = ParakeetModelDirectoryFor(choice);
             if (!Directory.Exists(dir)) return false;
-            foreach (string file in ParakeetRequiredFiles)
+            foreach (string file in RequiredFilesFor(choice))
             {
                 var fi = new FileInfo(Path.Combine(dir, file));
                 if (!fi.Exists || fi.Length == 0) return false;

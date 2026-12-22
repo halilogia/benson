@@ -83,7 +83,8 @@ public enum STTProviderMode
 public enum ParakeetModelChoice
 {
     EnglishV2,
-    MultilingualV3
+    MultilingualV3,
+    TurkishWhisper
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -253,6 +254,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "English (v2)",
         ParakeetModelChoice.MultilingualV3 => "Multilingual (v3)",
+        ParakeetModelChoice.TurkishWhisper => "Türkçe (Whisper)",
         _ => choice.ToString()
     };
 
@@ -260,6 +262,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "Parakeet v2",
         ParakeetModelChoice.MultilingualV3 => "Parakeet v3",
+        ParakeetModelChoice.TurkishWhisper => "Whisper TR",
         _ => "Parakeet"
     };
 
@@ -267,6 +270,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         ParakeetModelChoice.MultilingualV3 => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+        ParakeetModelChoice.TurkishWhisper => "whisper-tr",
         _ => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
     };
 
@@ -274,6 +278,7 @@ public static class CoreEnumExtensions
     {
         ParakeetModelChoice.EnglishV2 => "~460 MB",
         ParakeetModelChoice.MultilingualV3 => "~640 MB",
+        ParakeetModelChoice.TurkishWhisper => "~198 MB",
         _ => "~460 MB"
     };
 
