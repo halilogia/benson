@@ -17,7 +17,11 @@ These rules apply to agents and contributors working in this fork (`halilogia/be
   - Store `SilenceHallucinations` entries in `FoldTurkish` form (`ı` → `i`, preserving `ş/ç/ğ/ö/ü`).
   - Keep Turkish default `promptHint` when normalized language is `"tr"`.
 
+- **Turkish local phrases (`TurkishCommands.cs`):** match whole phrases only and map media phrases onto the existing English command, so both languages share one execution path. Do not grow a personal alias list; unrecognized input goes to the model.
+- **Run history:** every command goes through `AppState.RecordRun`. `runs.csv` must never contain command text.
+
 ## 3. Local Offline Turkish Whisper (`Sherpa-ONNX`)
+- `TurkishWhisper` (base) and `TurkishWhisperSmall` each use their own folder (`whisper-tr`, `whisper-tr-small`); use `IsTurkishWhisper()` when a rule covers both.
 - Keep `ParakeetModelChoice.TurkishWhisper` isolated from `EnglishV2`/`MultilingualV3` install checks.
 - Pin the exact official SHA-256 checksum for any archive added to `SherpaParakeetStt.cs`.
 - Match `encoder`, `decoder`, and `tokens` files by shared prefix (do not blindly pair unrelated files with `FirstOrDefault()`).
@@ -36,6 +40,7 @@ These rules apply to agents and contributors working in this fork (`halilogia/be
 - Add or update NUnit tests in `windows/src/Benson.Tests/TurkishSupportTests.cs` for every parser, casing, safety, or STT change.
 
 ## 5. Git & Hygiene
+- Project memory lives in `.agents/memory/` (read `MEMORY.md` at session start). It is git-ignored because this fork is public; never commit it.
 - Keep changes minimal and scoped to the task; preserve upstream English behavior and existing tests.
 - Clean up temporary downloaded archives after extraction; never commit model weights, secrets, API keys, or `%LOCALAPPDATA%` user settings.
 - Write clear commit messages with no AI signatures.

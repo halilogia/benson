@@ -37,3 +37,4 @@ Resources/Darian/
 .dotnet/
 .nuget/
 Library/
+.agents/

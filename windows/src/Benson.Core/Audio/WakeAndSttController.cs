@@ -2392,14 +2392,14 @@ public sealed class WakeAndSttController : IDisposable
                         if (speculativeParakeet is not null)
                         {
                             var pk = await speculativeParakeet.ConfigureAwait(false);
-                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, "Parakeet");
+                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, _appState.ParakeetModelChoice.ShortName());
                         }
                         else if (_parakeet.IsModelDownloaded &&
                                  pcmSnapshot.Length >= MinSpeechClipSamples &&
                                  EarlybirdLocalStt.ShouldRefineWithParakeet(finalUpdate, resolvedCmd, wakeWord, wasWakeCaptured))
                         {
                             var pk = await TranscribeWithParakeetAsync(pcmSnapshot, wakeWord, wasWakeCaptured, localCt).ConfigureAwait(false);
-                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, "Parakeet");
+                            if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, _appState.ParakeetModelChoice.ShortName());
                         }
                     }
 

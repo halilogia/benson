@@ -823,7 +823,9 @@ internal sealed class OnboardingWindow : Wpf.Window
             var pkOpts = Enum.GetValues<ParakeetModelChoice>();
             for (int i = 0; i < pkOpts.Length; i++)
             {
-                pkSeg.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+                // Two per row: four labels with sizes do not fit side by side.
+                if (i < 2) pkSeg.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
+                if (i % 2 == 0) pkSeg.RowDefinitions.Add(new WpfControls.RowDefinition { Height = Wpf.GridLength.Auto });
                 var opt = pkOpts[i];
                 bool active = pkChoice == opt;
                 var b = WpfHelpers.MakeModernButton(
@@ -843,7 +845,8 @@ internal sealed class OnboardingWindow : Wpf.Window
                     borderBrush: WpfHelpers.TransparentBrush,
                     fontSize: 11);
                 b.Height = 26;
-                WpfControls.Grid.SetColumn(b, i);
+                WpfControls.Grid.SetColumn(b, i % 2);
+                WpfControls.Grid.SetRow(b, i / 2);
                 pkSeg.Children.Add(b);
                 _parakeetChoiceBtns.Add(b);
             }

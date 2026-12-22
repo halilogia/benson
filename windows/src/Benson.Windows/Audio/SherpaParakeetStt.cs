@@ -27,12 +27,16 @@ public sealed class SherpaParakeetStt : IParakeetStt
     public const string ExpectedArchiveSha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1";
     public const string ExpectedTurkishWhisperArchiveSha256 = "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de";
 
+    public const string ExpectedTurkishWhisperSmallArchiveSha256 = "486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6";
+
     private const string V2ArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2";
     private const string V2ExpectedArchiveDir = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
     private const string ArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8.tar.bz2";
     private const string ExpectedArchiveDir = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
     private const string TurkishWhisperArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2";
     private const string TurkishWhisperExpectedArchiveDir = "sherpa-onnx-whisper-base";
+    private const string TurkishWhisperSmallArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2";
+    private const string TurkishWhisperSmallExpectedArchiveDir = "sherpa-onnx-whisper-small";
 
     private readonly record struct ModelSpec(
         ParakeetModelChoice Choice,
@@ -49,6 +53,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
             ParakeetModelChoice.EnglishV2, V2ArchiveUrl, V2ExpectedArchiveDir, ExpectedV2ArchiveSha256, 128, "Parakeet v2", "~460 MB"),
         ParakeetModelChoice.TurkishWhisper => new(
             ParakeetModelChoice.TurkishWhisper, TurkishWhisperArchiveUrl, TurkishWhisperExpectedArchiveDir, ExpectedTurkishWhisperArchiveSha256, 80, "Whisper TR", "~198 MB"),
+        ParakeetModelChoice.TurkishWhisperSmall => new(
+            ParakeetModelChoice.TurkishWhisperSmall, TurkishWhisperSmallArchiveUrl, TurkishWhisperSmallExpectedArchiveDir, ExpectedTurkishWhisperSmallArchiveSha256, 80, "Whisper TR small", "~610 MB"),
         _ => new(
             ParakeetModelChoice.MultilingualV3, ArchiveUrl, ExpectedArchiveDir, ExpectedArchiveSha256, 128, "Parakeet v3", "~640 MB")
     };
@@ -60,8 +66,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private const int TrailingSilenceSamples = 1_600;
     private const int MaxSamples = 240_000;
 
-    private static readonly TimeSpan TarListTimeout = TimeSpan.FromMinutes(2);
-    private static readonly TimeSpan TarExtractTimeout = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan TarListTimeout = TimeSpan.FromMinutes(10); // bzip2 must be fully decoded just to list; whisper-small is ~600 MB
+    private static readonly TimeSpan TarExtractTimeout = TimeSpan.FromMinutes(10);
 
     private static readonly HashSet<string> AllowedDownloadHosts = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -925,7 +931,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
         {
             bool whisperEnabledAndInstalled = IsLocalTurkishWhisperEnabledAndInstalled();
             string dir = BensonPaths.ParakeetModelDirectoryFor(spec.Choice);
-            bool parakeetInstalled = CheckModelsExistOnDisk(spec.Choice);
+            // A Whisper folder holds no transducer files, so it can never serve as the Parakeet fallback.
+            bool parakeetInstalled = !spec.Choice.IsTurkishWhisper() && CheckModelsExistOnDisk(spec.Choice);
             if (!whisperEnabledAndInstalled && !parakeetInstalled)
             {
                 lock (_stateLock)
@@ -940,7 +947,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 return null;
             }
 
-            if (whisperEnabledAndInstalled && TryResolveLocalTurkishWhisper(out var wEncoder, out var wDecoder, out var wTokens))
+            if (whisperEnabledAndInstalled && TryResolveLocalTurkishWhisper(spec.Choice, out var wEncoder, out var wDecoder, out var wTokens))
             {
                 try
                 {
@@ -1059,27 +1066,29 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private static float[] PrepareAudioForParakeet(short[] pcm16k) =>
         SttAudioHelpers.PrepareParakeetAudio(pcm16k, MinPaddedSamples, TrailingSilenceSamples, MaxSamples);
 
-    private static string LocalTurkishWhisperDirectory =>
-        Path.Combine(BensonPaths.ModelsDirectory, "whisper-tr");
+    // A Whisper choice uses its own folder; Parakeet choices with Turkish speech keep using the base model.
+    private static string TurkishWhisperDirectoryFor(ParakeetModelChoice choice) =>
+        BensonPaths.ParakeetModelDirectoryFor(choice.IsTurkishWhisper() ? choice : ParakeetModelChoice.TurkishWhisper);
 
     private bool IsLocalTurkishWhisperEnabledAndInstalled()
     {
-        if (ActiveModelChoice == ParakeetModelChoice.TurkishWhisper)
-            return TryResolveLocalTurkishWhisper(out _, out _, out _);
+        var choice = ActiveModelChoice;
+        if (choice.IsTurkishWhisper())
+            return TryResolveLocalTurkishWhisper(choice, out _, out _, out _);
         string lang = CloudSttClient.NormalizeLanguageTag(_preferredLanguage?.Invoke());
         if (string.Equals(lang, "en", StringComparison.Ordinal))
             return false;
-        return TryResolveLocalTurkishWhisper(out _, out _, out _);
+        return TryResolveLocalTurkishWhisper(choice, out _, out _, out _);
     }
 
-    private static bool TryResolveLocalTurkishWhisper(out string encoder, out string decoder, out string tokens)
+    private static bool TryResolveLocalTurkishWhisper(ParakeetModelChoice choice, out string encoder, out string decoder, out string tokens)
     {
         encoder = string.Empty;
         decoder = string.Empty;
         tokens = string.Empty;
         try
         {
-            string root = LocalTurkishWhisperDirectory;
+            string root = TurkishWhisperDirectoryFor(choice);
             if (!Directory.Exists(root)) return false;
 
             // Check root directly, or a single extracted archive subdirectory inside whisper-tr/.

@@ -516,7 +516,7 @@ public static class VoiceCommandParsers
                 return new MemoryVoiceCommand(MemoryCommandKind.Remember, fact);
             }
         }
-        return null;
+        return TurkishCommands.ParseMemoryCommand(raw);
     }
 
     public static EffortVoiceCommand? ParseEffortVoiceCommand(string raw)
@@ -1642,6 +1642,7 @@ public static class VoiceCommandParsers
         if (ParseScreenRecordingCommand(text) is not null) return true;
         if (IsCancelWatchersCommand(text)) return true;
         if (ParseMemoryCommand(text) is not null) return true;
+        if (TurkishCommands.ToCanonicalLocalCommand(text) is not null) return true;
         if (ParseLiveScroll(text)?.IsPureScroll == true) return true;
 
         var low = text.ToLowerInvariant().Trim(EdgePunctChars);

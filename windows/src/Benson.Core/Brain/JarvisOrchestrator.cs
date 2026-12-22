@@ -88,6 +88,8 @@ public sealed class JarvisOrchestrator : IDisposable
         public bool Local;
         public TaskRunOutcome? Outcome;
         public string? Detail;
+        public double StartUsd;
+        public readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     }
 
     private RunTracker? _activeRun;
@@ -740,7 +742,7 @@ public sealed class JarvisOrchestrator : IDisposable
         Guid taskId = Guid.NewGuid();
         var cts = new CancellationTokenSource();
         var taskToken = cts.Token;
-        var run = new RunTracker();
+        var run = new RunTracker { StartUsd = _state.MonthlyUsageStats.TotalEstimatedUsd };
         lock (_lock)
         {
             _activeRun = run;
@@ -831,15 +833,16 @@ public sealed class JarvisOrchestrator : IDisposable
 
     private void RaiseTaskFinished(Guid taskId, string command, RunTracker run, bool cancelled)
     {
-        var handler = TaskFinished;
-        if (handler is null) return;
         TaskRunOutcome outcome = run.Outcome ?? (cancelled ? TaskRunOutcome.Cancelled : TaskRunOutcome.Stopped);
         TaskRunSummary summary;
         lock (_lock)
         {
             summary = new TaskRunSummary(taskId, command, outcome, run.Turns, run.Actions, run.Declined, run.Local, run.Detail);
         }
-        try { handler(summary); } catch { }
+        // The rolling total survives a session clear mid-run, unlike UsageStats.
+        double usd = Math.Max(0, _state.MonthlyUsageStats.TotalEstimatedUsd - run.StartUsd);
+        _state.RecordRun(summary, run.Clock.Elapsed, usd);
+        try { TaskFinished?.Invoke(summary); } catch { }
     }
 
     private (string? Label, Action? Callback) ResolveFriendlyErrorAction(
@@ -3747,6 +3750,12 @@ public sealed class JarvisOrchestrator : IDisposable
         var low = stripped.ToLowerInvariant();
         if (low.Length == 0) return false;
         if (fromOpenSession && OrchestratorHelpers.ExplicitOnlySingleWordTier0.Contains(low)) return false;
+        if (TurkishCommands.ToCanonicalLocalCommand(stripped) is { } localCommand)
+        {
+            // Same rule as English: a lone word ("duraklat") only counts after the wake word.
+            if (fromOpenSession && !low.Contains(' ')) return false;
+            low = localCommand;
+        }
 
         if (VoiceCommandParsers.ParseEffortVoiceCommand(low) is { } eff)
         {
@@ -4183,6 +4192,7 @@ public sealed class JarvisOrchestrator : IDisposable
 
     private void RecordTier0(string command, string summary)
     {
+        _state.AppendLog($"Local: {summary}");
         lock (_lock)
         {
             _sessionMessages.Add(new ConversationMessage(ConversationRole.User, $"USER COMMAND: {command}"));

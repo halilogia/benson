@@ -115,4 +115,84 @@ public sealed class TurkishSupportTests
         Assert.That(misses, Does.Contain("bensın"));
         Assert.That(misses, Does.Contain("ben son"));
     }
+
+    [TestCase("sesi kıs", "volume down")]
+    [TestCase("Sesi Aç.", "volume up")]
+    [TestCase("SESİ KIS lütfen", "volume down")]
+    [TestCase("sesi kapat", "mute")]
+    [TestCase("sesi geri aç", "volume up")]
+    [TestCase("duraklat", "play pause")]
+    [TestCase("videoyu durdur", "play pause")]
+    [TestCase("sıradaki şarkı", "next track")]
+    [TestCase("önceki şarkı", "previous track")]
+    [TestCase("durdur", null)]
+    [TestCase("devam et", null)]
+    [TestCase("sesi kıs ve youtube aç", null)]
+    [TestCase("ses ayarlarını aç", null)]
+    [TestCase("", null)]
+    public void ToCanonicalLocalCommand_MatchesWholePhrasesOnly(string input, string? expected)
+    {
+        Assert.That(TurkishCommands.ToCanonicalLocalCommand(input), Is.EqualTo(expected));
+    }
+
+    [TestCase("Şunu hatırla: X hesabım halilogia.", "X hesabım halilogia")]
+    [TestCase("ŞUNU HATIRLA, İş mailim Gmail", "İş mailim Gmail")]
+    [TestCase("hatırla ki kahveyi şekersiz içerim", "kahveyi şekersiz içerim")]
+    [TestCase("X hesabım halilogia, bunu unutma", "X hesabım halilogia")]
+    [TestCase("remember that my X handle is halilogia", "my X handle is halilogia")]
+    public void MemoryCommand_RemembersFactWithOriginalCasing(string input, string expected)
+    {
+        var fromStore = Benson.Core.Brain.JarvisMemoryStore.ParseVoiceCommand(input);
+        Assert.That(fromStore?.Kind, Is.EqualTo(Benson.Core.Models.MemoryCommandKind.Remember));
+        Assert.That(fromStore!.Fact, Is.EqualTo(expected));
+        Assert.That(VoiceCommandParsers.ParseMemoryCommand(input), Is.EqualTo(fromStore));
+    }
+
+    [TestCase("bana yarın toplantıyı hatırlat")]
+    [TestCase("beni unutma")]
+    [TestCase("şunu hatırla")]
+    [TestCase("hatırla geçen hafta ne demiştim?")]
+    [TestCase("hafızadaki dosyaları sil")]
+    public void MemoryCommand_IgnoresOtherSentences(string input)
+    {
+        Assert.That(TurkishCommands.ParseMemoryCommand(input), Is.Null);
+    }
+
+    [Test]
+    public void MemoryCommand_ClearsOnlyOnExactPhrase()
+    {
+        Assert.That(TurkishCommands.ParseMemoryCommand("Hafızanı sil.")?.Kind, Is.EqualTo(Benson.Core.Models.MemoryCommandKind.ForgetAll));
+    }
+
+    [Test]
+    public void RunHistory_WritesHeaderOnce_AndNeverTheCommandText()
+    {
+        var path = Path.Combine(Path.GetTempPath(), $"benson-runs-{Guid.NewGuid():N}.csv");
+        try
+        {
+            var run = new Benson.Core.Brain.TaskRunSummary(Guid.NewGuid(), "gizli komut", Benson.Core.Brain.TaskRunOutcome.Completed, 3, 2, 0, false, null);
+            var at = new DateTimeOffset(2026, 12, 23, 2, 35, 44, TimeSpan.FromHours(3));
+            Benson.Core.State.RunHistory.Append(path, at, run, TimeSpan.FromSeconds(20.7), 0.0021);
+            Benson.Core.State.RunHistory.Append(path, at, run with { HandledLocally = true }, TimeSpan.FromMilliseconds(20), 0);
+
+            Assert.That(File.ReadAllLines(path), Is.EqualTo(new[]
+            {
+                "time,path,outcome,seconds,turns,actions,usd",
+                "2026-12-23T02:35:44+03:00,model,Completed,20.70,3,2,0.002100",
+                "2026-12-23T02:35:44+03:00,local,Completed,0.02,3,2,0.000000"
+            }));
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Test]
+    public void WhisperSmall_HasItsOwnFolderAndFiles()
+    {
+        var small = Benson.Core.Models.ParakeetModelChoice.TurkishWhisperSmall;
+        Assert.That(Benson.Core.Models.BensonPaths.ParakeetModelDirectoryFor(small), Does.EndWith("whisper-tr-small"));
+        Assert.That(Benson.Core.Models.BensonPaths.RequiredFilesFor(small), Has.All.StartsWith("small-"));
+    }
 }

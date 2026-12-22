@@ -1611,7 +1611,7 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
         }
         WpfControls.Grid.SetColumn(pkWrap, 1);
         pkRow.Children.Add(pkWrap);
-        pkRow.ToolTip = "English (v2) is English-only (~460 MB, higher accuracy); Multilingual (v3) supports 25 languages (~640 MB)";
+        pkRow.ToolTip = "English (v2) is English-only (~460 MB, higher accuracy); Multilingual (v3) supports 25 languages (~640 MB); Türkçe (base) is faster (~198 MB), Türkçe (small) is slightly more accurate but about twice as slow (~610 MB)";
         parakeetStatusPanel.Children.Add(pkRow);
         var lvRow = new WpfControls.Grid { Margin = new Wpf.Thickness(88, 0, 0, 2) };
         lvRow.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });

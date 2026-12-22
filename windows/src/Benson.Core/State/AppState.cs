@@ -1263,6 +1263,14 @@ public sealed class AppState : INotifyPropertyChanged
         }
     }
 
+    /// <summary>Logs how one command ran and appends it (without its text) to the permanent <c>runs.csv</c>.</summary>
+    public void RecordRun(Brain.TaskRunSummary run, TimeSpan elapsed, double estimatedUsd)
+    {
+        AppendLog(RunHistory.LogLine(run, elapsed, estimatedUsd));
+        RunHistory.Append(Path.Combine(Path.GetDirectoryName(_eventsLogPath) ?? string.Empty, RunHistory.FileName),
+            DateTimeOffset.Now, run, elapsed, estimatedUsd);
+    }
+
     public void ClearLog()
     {
         lock (_logLock) _recentLog.Clear();

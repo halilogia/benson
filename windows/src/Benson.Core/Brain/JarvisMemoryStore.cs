@@ -210,6 +210,6 @@ public sealed class JarvisMemoryStore
             if (fact.Length >= 3)
                 return new MemoryVoiceCommand(MemoryCommandKind.Remember, fact);
         }
-        return null;
+        return Audio.TurkishCommands.ParseMemoryCommand(raw);
     }
 }
