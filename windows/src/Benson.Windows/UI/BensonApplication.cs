@@ -107,7 +107,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _cues = new WindowsSoundCuePlayer(_state);
         _tts = new WindowsDarianTtsPlayer();
         _windowsSpeech = new WindowsSpeechFallbackEngine();
-        _parakeet = new SherpaParakeetStt(_state.AppendLog);
+        _parakeet = new SherpaParakeetStt(_state.AppendLog, () => _state.SttLanguage);
         _parakeet.SetActiveModelChoice(_state.ParakeetModelChoice);
         _silero = new SherpaSileroVad(_state.AppendLog);
 

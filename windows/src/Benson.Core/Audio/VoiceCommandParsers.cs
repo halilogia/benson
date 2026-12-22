@@ -1780,4 +1780,197 @@ public static class VoiceCommandParsers
         }
         return set;
     }
+
+    /// <summary>
+    /// Case-folds Turkish and Latin text safely without <c>ToLowerInvariant()</c>'s combining-dot bug on <c>İ</c>
+    /// or <c>tr-TR</c>'s dotless-<c>ı</c> corruption of English words (e.g. <c>GITHUB</c> → <c>github</c>).
+    /// </summary>
+    public static string FoldTurkish(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+
+        var sb = new System.Text.StringBuilder(text.Length);
+        foreach (char ch in text)
+        {
+            sb.Append(ch switch
+            {
+                'İ' or 'I' or 'ı' => 'i',
+                '\u0307' => '\0', // drop combining dot above left over from İ decompositions
+                _ => char.ToLowerInvariant(ch)
+            });
+        }
+        return sb.Replace("\0", string.Empty).ToString();
+    }
+
+    private static readonly Dictionary<string, string> TurkishTargetAliases = new(StringComparer.Ordinal)
+    {
+        ["youtube"] = "youtube", ["youtubu"] = "youtube", ["youtupu"] = "youtube",
+        ["youtubeyi"] = "youtube", ["youtubeu"] = "youtube", ["yutub"] = "youtube",
+        ["yutubu"] = "youtube", ["yutube"] = "youtube",
+        ["chrome"] = "chrome", ["chromeu"] = "chrome", ["krome"] = "chrome",
+        ["tarayici"] = "chrome", ["tarayıcı"] = "chrome", ["tarayiciyi"] = "chrome", ["tarayıcıyı"] = "chrome",
+        ["not defteri"] = "notepad", ["not defterini"] = "notepad", ["notepad"] = "notepad", ["notepadi"] = "notepad",
+        ["hesap makinesi"] = "calculator", ["hesap makinesini"] = "calculator", ["calculator"] = "calculator",
+        ["dosya gezgini"] = "explorer", ["dosya gezginini"] = "explorer", ["explorer"] = "explorer", ["dosyalar"] = "explorer",
+        ["ayarlar"] = "settings", ["ayarlari"] = "settings", ["ayarları"] = "settings", ["settings"] = "settings",
+        ["gorev yoneticisi"] = "task manager", ["görev yöneticisi"] = "task manager",
+        ["gorev yoneticisini"] = "task manager", ["görev yöneticisini"] = "task manager",
+        ["task manager"] = "task manager",
+        ["terminal"] = "terminal", ["terminali"] = "terminal",
+        ["komut satiri"] = "terminal", ["komut satırı"] = "terminal",
+        ["komut satirini"] = "terminal", ["komut satırını"] = "terminal",
+        ["komut istemi"] = "terminal", ["komut istemini"] = "terminal",
+        ["spotify"] = "spotify", ["spotifyi"] = "spotify", ["spotifyı"] = "spotify",
+        ["discord"] = "discord", ["discordu"] = "discord",
+        ["whatsapp"] = "whatsapp", ["whatsappi"] = "whatsapp", ["whatsappı"] = "whatsapp", ["watsap"] = "whatsapp",
+        ["github"] = "github", ["githubi"] = "github", ["githubı"] = "github",
+        ["gmail"] = "gmail", ["gmaili"] = "gmail", ["eposta"] = "gmail", ["e-posta"] = "gmail",
+        ["google"] = "google", ["googlei"] = "google", ["googleı"] = "google",
+        ["chatgpt"] = "chatgpt", ["chatgpti"] = "chatgpt"
+    };
+
+    private static readonly HashSet<string> TurkishMultiStepTokens = new(StringComparer.Ordinal)
+    {
+        "ve", "sonra", "ardindan", "ardından", "ara", "arama", "yaz", "gonder", "gönder", "tikla", "tıkla", "bul", "sec", "seç"
+    };
+
+    private static readonly HashSet<string> TurkishUrlOnlyTargets = new(StringComparer.Ordinal)
+    {
+        "youtube", "github", "gmail", "google", "chatgpt"
+    };
+
+    private static readonly HashSet<string> TurkishUnsafeCloseTargets = new(StringComparer.Ordinal)
+    {
+        "bilgisayar", "bilgisayari", "bilgisayarimi", "pc", "sistem", "sistemi", "windows", "explorer", "file explorer", "windows explorer"
+    };
+
+    /// <summary>
+    /// Safely parses single-step Turkish open/close commands (e.g. <c>"youtube aç"</c>, <c>"HESAP MAKİNESİ AÇ"</c>,
+    /// <c>"youtube sitesine git"</c>, <c>"chrome'u kapat"</c>). Refuses app-level close when the utterance mentions
+    /// a tab or window (e.g. <c>"chrome sekmesini kapat"</c>), blocks unsafe system/explorer close targets, and
+    /// restricts close commands to known targets only.
+    /// </summary>
+    public static bool TryExtractTurkishOpenCloseTarget(string? raw, out bool isClose, out string target)
+    {
+        isClose = false;
+        target = string.Empty;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+
+        var s = FoldTurkish(raw).Trim().TrimEnd('.', '!', '?');
+        if (s.Length == 0) return false;
+
+        // Multi-clause punctuation guard (e.g. "youtube aç, spotify aç").
+        if (s.IndexOfAny([',', ';']) >= 0) return false;
+
+        // Word-boundary multi-step guard (prevents "ara" matching "araba"/"araç" or "yaz" matching "yazıcı").
+        foreach (var tok in SplitLettersToSet(s))
+        {
+            if (TurkishMultiStepTokens.Contains(tok)) return false;
+        }
+
+        // Strip trailing polite filler (e.g. "youtube aç lütfen").
+        foreach (var polite in new[] { " lutfen", " lütfen", " rica etsem", " bir zahmet" })
+        {
+            if (s.EndsWith(polite, StringComparison.Ordinal))
+                s = s[..^polite.Length].Trim();
+        }
+
+        string[] closeSuffixes =
+        [
+            " kapatabilir misin", " kapatir misin", " kapatır mısın", " kapatsana", " kapat", " kapa", " cik", " çık"
+        ];
+        string[] openSuffixes =
+        [
+            " acabilir misin", " açabilir misin", " acar misin", " açar mısın",
+            " acsana", " açsana", " baslatir misin", " başlatır mısın",
+            " baslat", " başlat", " ac", " aç", " git"
+        ];
+
+        string? stem = null;
+        foreach (var suf in closeSuffixes)
+        {
+            if (s.EndsWith(suf, StringComparison.Ordinal))
+            {
+                isClose = true;
+                stem = s[..^suf.Length].Trim();
+                break;
+            }
+        }
+        if (stem is null)
+        {
+            foreach (var suf in openSuffixes)
+            {
+                if (s.EndsWith(suf, StringComparison.Ordinal))
+                {
+                    isClose = false;
+                    stem = s[..^suf.Length].Trim();
+                    break;
+                }
+            }
+        }
+        if (string.IsNullOrWhiteSpace(stem)) return false;
+
+        // Detect tab/window scope qualifiers before stripping them.
+        bool mentionsTabOrWindow =
+            stem.EndsWith(" sekmesini", StringComparison.Ordinal) ||
+            stem.EndsWith(" sekmesi", StringComparison.Ordinal) ||
+            stem.EndsWith(" sekme", StringComparison.Ordinal) ||
+            stem.EndsWith(" penceresini", StringComparison.Ordinal) ||
+            stem.EndsWith(" penceresi", StringComparison.Ordinal) ||
+            stem.EndsWith(" pencere", StringComparison.Ordinal) ||
+            stem.EndsWith(" tab", StringComparison.Ordinal) ||
+            stem.EndsWith(" window", StringComparison.Ordinal);
+
+        // Strip trailing Turkish noun descriptors (e.g. "youtube sitesine", "chrome uygulamasını").
+        string[] trailingWords =
+        [
+            " uygulamasini", " uygulamasını", " uygulamasi", " uygulaması", " uygulamasina", " uygulamasına",
+            " sitesini", " sitesi", " sitesine",
+            " sekmesini", " sekmesi", " sekme",
+            " penceresini", " penceresi", " pencere",
+            " tab", " window"
+        ];
+        foreach (var tw in trailingWords)
+        {
+            if (stem.EndsWith(tw, StringComparison.Ordinal))
+            {
+                stem = stem[..^tw.Length].Trim();
+                break;
+            }
+        }
+
+        // Strip Turkish apostrophe case suffixes (e.g. "youtube'u", "chrome'a", "github'ı").
+        stem = stem.Trim('\'', '’', '"');
+        foreach (var apos in new[] { "'", "’" })
+        {
+            int idx = stem.LastIndexOf(apos, StringComparison.Ordinal);
+            if (idx > 0 && idx >= stem.Length - 4)
+                stem = stem[..idx].Trim();
+        }
+        if (stem.Length == 0) return false;
+
+        // Reject unknown open/close targets from accidentally triggering fuzzy close ("sesi kapat", "bunu kapat", "geri git").
+        if (TurkishTargetAliases.TryGetValue(stem, out var mapped))
+        {
+            target = mapped;
+        }
+        else if (!isClose && ResolveSiteOrAppTarget(stem) is not null)
+        {
+            target = stem;
+        }
+        else
+        {
+            return false;
+        }
+
+        if (isClose)
+        {
+            if (TurkishUnsafeCloseTargets.Contains(target)) return false;
+            // Never close an entire desktop application when the user asked to close a tab or window.
+            if (mentionsTabOrWindow && !TurkishUrlOnlyTargets.Contains(target)) return false;
+        }
+
+        return target.Length > 0;
+    }
 }

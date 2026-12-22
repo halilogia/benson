@@ -24,13 +24,19 @@ public sealed class CloudSttClient
 
     private static readonly HashSet<string> SilenceHallucinations = new(StringComparer.Ordinal)
     {
-        "", "you", "thank you", "thanks for watching", "bye", "mbc"
+        "", "you", "thank you", "thanks for watching", "bye", "mbc",
+        "teşekkürler", "tesekkurler", "teşekkür ederim", "tesekkur ederim",
+        "izlediğiniz için teşekkürler", "izlediginiz icin tesekkurler",
+        "abone olmayi unutmayin",
+        "beğenmeyi unutmayin", "begenmeyi unutmayin",
+        "altyazi m.k", "altyazi m k",
+        "hoşça kalin", "hosca kalin", "görüşmek üzere", "gorusmek uzere"
     };
 
     private static readonly string[] LeadingFillers = ["hey", "okay", "ok", "yo", "hi", "hello", "uh", "um"];
 
     private static readonly string[] ElenaNearMisses = ["elena", "elenor", "eleanor", "elinor", "elener", "elenore"];
-    private static readonly string[] BensonNearMisses = ["benson's", "bensons", "bentson", "bentsen", "benson", "bensen", "bensin"];
+    private static readonly string[] BensonNearMisses = ["benson's", "bensons", "bentson", "bentsen", "benson", "bensen", "bensin", "bensın", "ben son"];
     private static readonly string[] JarvisNearMisses = ["jarvis's", "jarvis", "jarvas", "jarvus"];
 
     private static readonly string[] CoreVocabularyTerms =
@@ -118,11 +124,15 @@ public sealed class CloudSttClient
         short[] normalizedPcm = NormalizePcm16kForStt(pcm16k);
         byte[] wavData = WrapPcm16kMonoInWav(normalizedPcm);
         string boundary = $"BensonBoundary-{Guid.NewGuid():N}";
+        string normalizedLang = NormalizeLanguageTag(language);
         string trimmedPrompt = (contextPrompt ?? string.Empty).Trim();
+        string defaultPrompt = string.Equals(normalizedLang, "tr", StringComparison.Ordinal)
+            ? $"{wakeWord} {HostPlatform.OsName} asistanı için Türkçe sesli komut."
+            : $"Voice command for {wakeWord} {HostPlatform.OsName} assistant.";
         string promptHint = trimmedPrompt.Length > 0
             ? (trimmedPrompt.Length <= 480 ? trimmedPrompt : trimmedPrompt[..480])
-            : $"Voice command for {wakeWord} {HostPlatform.OsName} assistant.";
-        byte[] body = BuildMultipartBody(wavData, model, language, promptHint, boundary);
+            : defaultPrompt;
+        byte[] body = BuildMultipartBody(wavData, model, normalizedLang, promptHint, boundary);
 
         using var req = new HttpRequestMessage(HttpMethod.Post, endpointUri)
         {
@@ -403,9 +413,10 @@ public sealed class CloudSttClient
             AppendUtf8($"{value}{crlf}");
         }
 
+        string normalizedLang = NormalizeLanguageTag(language);
         AppendField("model", model);
-        if (!string.IsNullOrWhiteSpace(language) && !string.Equals(language, "auto", StringComparison.OrdinalIgnoreCase))
-            AppendField("language", language.Trim().ToLowerInvariant());
+        if (normalizedLang.Length > 0)
+            AppendField("language", normalizedLang);
         AppendField("response_format", "json");
         AppendField("temperature", "0");
         if (!string.IsNullOrEmpty(prompt))
@@ -417,6 +428,26 @@ public sealed class CloudSttClient
         ms.Write(wavData, 0, wavData.Length);
         AppendUtf8($"{crlf}--{boundary}--{crlf}");
         return ms.ToArray();
+    }
+
+    /// <summary>
+    /// Normalizes a user-supplied STT language setting to an ISO 639-1 tag (or empty string for auto-detect).
+    /// </summary>
+    public static string NormalizeLanguageTag(string? language)
+    {
+        if (string.IsNullOrWhiteSpace(language))
+            return string.Empty;
+        string clean = language.Trim().Replace('_', '-').ToLowerInvariant();
+        if (clean is "auto" or "detect" or "*")
+            return string.Empty;
+        if (clean is "turkish" or "türkçe" or "turkce")
+            return "tr";
+        if (clean is "english" or "ingilizce")
+            return "en";
+        int dash = clean.IndexOf('-');
+        if (dash > 0)
+            clean = clean[..dash];
+        return clean.Length is >= 2 and <= 3 ? clean : string.Empty;
     }
 
     /// <summary>
@@ -439,7 +470,7 @@ public sealed class CloudSttClient
             }
 
             string trimmed = raw.Trim();
-            string normalized = TrimPunctuationAndWhitespace(trimmed).ToLowerInvariant();
+            string normalized = VoiceCommandParsers.FoldTurkish(TrimPunctuationAndWhitespace(trimmed));
             return SilenceHallucinations.Contains(normalized) ? null : trimmed;
         }
         catch (JsonException)

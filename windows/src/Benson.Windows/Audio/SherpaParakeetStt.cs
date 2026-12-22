@@ -70,6 +70,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private readonly object _stateLock = new();
     private readonly SemaphoreSlim _downloadGate = new(1, 1);
     private readonly Action<string>? _log;
+    private readonly Func<string>? _preferredLanguage;
 
     private ParakeetModelChoice _activeChoice = ParakeetModelChoice.EnglishV2;
     private ParakeetModelChoice? _loadedChoice;
@@ -83,9 +84,10 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private string? _lastLoggedError;
     private bool _disposed;
 
-    public SherpaParakeetStt(Action<string>? log = null)
+    public SherpaParakeetStt(Action<string>? log = null, Func<string>? preferredLanguage = null)
     {
         _log = log;
+        _preferredLanguage = preferredLanguage;
     }
 
     public ParakeetModelChoice ActiveModelChoice
@@ -142,7 +144,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
         return exists;
     }
 
-    public bool IsModelDownloaded => IsModelChoiceDownloaded(ActiveModelChoice);
+    public bool IsModelDownloaded =>
+        IsLocalTurkishWhisperEnabledAndInstalled() || IsModelChoiceDownloaded(ActiveModelChoice);
 
     public bool IsLoadedInRam
     {
@@ -914,8 +917,10 @@ public sealed class SherpaParakeetStt : IParakeetStt
         OfflineRecognizer? created = null;
         try
         {
+            bool whisperEnabledAndInstalled = IsLocalTurkishWhisperEnabledAndInstalled();
             string dir = BensonPaths.ParakeetModelDirectoryFor(spec.Choice);
-            if (!CheckModelsExistOnDisk(spec.Choice))
+            bool parakeetInstalled = CheckModelsExistOnDisk(spec.Choice);
+            if (!whisperEnabledAndInstalled && !parakeetInstalled)
             {
                 lock (_stateLock)
                 {
@@ -929,24 +934,48 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 return null;
             }
 
-            var cfg = new OfflineRecognizerConfig();
-            if (TryResolveLocalTurkishWhisper(out var wEncoder, out var wDecoder, out var wTokens))
+            if (whisperEnabledAndInstalled && TryResolveLocalTurkishWhisper(out var wEncoder, out var wDecoder, out var wTokens))
             {
-                cfg.FeatConfig.SampleRate = 16000;
-                cfg.FeatConfig.FeatureDim = 80;
-                cfg.ModelConfig.Whisper.Encoder = wEncoder;
-                cfg.ModelConfig.Whisper.Decoder = wDecoder;
-                cfg.ModelConfig.Whisper.Language = "tr";
-                cfg.ModelConfig.Whisper.Task = "transcribe";
-                cfg.ModelConfig.Tokens = wTokens;
-                cfg.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
-                cfg.ModelConfig.Provider = "cpu";
-                cfg.ModelConfig.Debug = 0;
-                cfg.DecodingMethod = "greedy_search";
-                _log?.Invoke($"Local Turkish Whisper loaded from {Path.GetDirectoryName(wEncoder)}");
+                try
+                {
+                    var wCfg = new OfflineRecognizerConfig();
+                    wCfg.FeatConfig.SampleRate = 16000;
+                    wCfg.FeatConfig.FeatureDim = 80;
+                    wCfg.ModelConfig.Whisper.Encoder = wEncoder;
+                    wCfg.ModelConfig.Whisper.Decoder = wDecoder;
+                    wCfg.ModelConfig.Whisper.Language = "tr";
+                    wCfg.ModelConfig.Whisper.Task = "transcribe";
+                    wCfg.ModelConfig.Tokens = wTokens;
+                    wCfg.ModelConfig.NumThreads = Math.Clamp(Environment.ProcessorCount / 2, 1, 4);
+                    wCfg.ModelConfig.Provider = "cpu";
+                    wCfg.ModelConfig.Debug = 0;
+                    wCfg.DecodingMethod = "greedy_search";
+                    created = new OfflineRecognizer(wCfg);
+                    _log?.Invoke($"Local Turkish Whisper loaded from {Path.GetDirectoryName(wEncoder)}");
+                }
+                catch (Exception ex)
+                {
+                    LogErrorOnce("Local Turkish Whisper load failed (falling back to Parakeet if installed)", ex);
+                    try { created?.Dispose(); } catch { }
+                    created = null;
+                    if (!parakeetInstalled)
+                    {
+                        lock (_stateLock)
+                        {
+                            if (_loadGeneration == expectedGeneration)
+                            {
+                                _activeLoadTask = null;
+                                _activeLoadChoice = null;
+                            }
+                        }
+                        return null;
+                    }
+                }
             }
-            else
+
+            if (created is null)
             {
+                var cfg = new OfflineRecognizerConfig();
                 cfg.FeatConfig.SampleRate = 16000;
                 // Both parakeet-tdt-0.6b-v2 and v3 FastConformer expect 128 log-mel filterbank bins.
                 cfg.FeatConfig.FeatureDim = spec.FeatureDim;
@@ -959,9 +988,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 cfg.ModelConfig.Provider = "cpu";
                 cfg.ModelConfig.Debug = 0;
                 cfg.DecodingMethod = "greedy_search";
+                created = new OfflineRecognizer(cfg);
             }
-
-            created = new OfflineRecognizer(cfg);
             bool keep;
             OfflineRecognizer? displaced = null;
             lock (_stateLock)
@@ -1028,6 +1056,14 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private static string LocalTurkishWhisperDirectory =>
         Path.Combine(BensonPaths.ModelsDirectory, "whisper-tr");
 
+    private bool IsLocalTurkishWhisperEnabledAndInstalled()
+    {
+        string lang = CloudSttClient.NormalizeLanguageTag(_preferredLanguage?.Invoke());
+        if (string.Equals(lang, "en", StringComparison.Ordinal))
+            return false;
+        return TryResolveLocalTurkishWhisper(out _, out _, out _);
+    }
+
     private static bool TryResolveLocalTurkishWhisper(out string encoder, out string decoder, out string tokens)
     {
         encoder = string.Empty;
@@ -1035,20 +1071,55 @@ public sealed class SherpaParakeetStt : IParakeetStt
         tokens = string.Empty;
         try
         {
-            string dir = LocalTurkishWhisperDirectory;
-            if (!Directory.Exists(dir)) return false;
+            string root = LocalTurkishWhisperDirectory;
+            if (!Directory.Exists(root)) return false;
 
-            string? enc = Directory.EnumerateFiles(dir, "*encoder*.int8.onnx").FirstOrDefault()
-                       ?? Directory.EnumerateFiles(dir, "*encoder*.onnx").FirstOrDefault();
-            string? dec = Directory.EnumerateFiles(dir, "*decoder*.int8.onnx").FirstOrDefault()
-                       ?? Directory.EnumerateFiles(dir, "*decoder*.onnx").FirstOrDefault();
-            string? tok = Directory.EnumerateFiles(dir, "*tokens*.txt").FirstOrDefault();
-            if (enc is null || dec is null || tok is null) return false;
+            // Check root directly, or a single extracted archive subdirectory inside whisper-tr/.
+            var candidateDirs = new List<string> { root };
+            foreach (var sub in Directory.EnumerateDirectories(root).OrderBy(static d => d, StringComparer.OrdinalIgnoreCase))
+                candidateDirs.Add(sub);
 
-            encoder = enc;
-            decoder = dec;
-            tokens = tok;
-            return true;
+            foreach (var dir in candidateDirs)
+            {
+                var encoders = Directory.EnumerateFiles(dir, "*encoder*.onnx")
+                    .OrderBy(static f => f.EndsWith(".int8.onnx", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
+                    .ThenBy(static f => f, StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                var decoders = Directory.EnumerateFiles(dir, "*decoder*.onnx").ToList();
+                var tokenFiles = Directory.EnumerateFiles(dir, "*tokens*.txt").ToList();
+                if (encoders.Count == 0 || decoders.Count == 0 || tokenFiles.Count == 0)
+                    continue;
+
+                foreach (var enc in encoders)
+                {
+                    string encName = Path.GetFileName(enc);
+                    int idx = encName.IndexOf("encoder", StringComparison.OrdinalIgnoreCase);
+                    if (idx < 0) continue;
+                    string prefix = encName[..idx];
+                    bool isInt8 = encName.EndsWith(".int8.onnx", StringComparison.OrdinalIgnoreCase);
+                    string? dec = decoders
+                        .Where(d =>
+                        {
+                            string dn = Path.GetFileName(d);
+                            return dn.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) &&
+                                   dn.Contains("decoder", StringComparison.OrdinalIgnoreCase);
+                        })
+                        .OrderBy(d => d.EndsWith(".int8.onnx", StringComparison.OrdinalIgnoreCase) == isInt8 ? 0 : 1)
+                        .ThenBy(static d => d, StringComparer.OrdinalIgnoreCase)
+                        .FirstOrDefault();
+                    string? tok = tokenFiles
+                        .FirstOrDefault(t => Path.GetFileName(t).StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                        ?? (tokenFiles.Count == 1 ? tokenFiles[0] : null);
+                    if (dec is not null && tok is not null)
+                    {
+                        encoder = enc;
+                        decoder = dec;
+                        tokens = tok;
+                        return true;
+                    }
+                }
+            }
+            return false;
         }
         catch
         {
@@ -1057,7 +1128,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
     }
 
     private static bool CheckModelsExistOnDisk(ParakeetModelChoice choice) =>
-        TryResolveLocalTurkishWhisper(out _, out _, out _) || BensonPaths.IsParakeetModelInstalled(choice);
+        BensonPaths.IsParakeetModelInstalled(choice);
 
     public void Dispose()
     {
