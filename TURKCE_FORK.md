@@ -1,6 +1,6 @@
 # Benson — Türkçe Fork Değişiklikleri
 
-Bu dosya, `kenveroworks/benson` üzerine yapılan yerel Türkçe geliştirmelerini ve Opus incelemesi sonrası uygulanan düzeltmeleri özetler.
+Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe geliştirmelerini, güvenlik düzeltmelerini ve kurulum adımlarını özetler.
 
 ## 1. Eklenen Özellikler ve Güvenlik Düzeltmeleri
 
@@ -27,33 +27,30 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan yerel Türkçe geliştirmeleri
   - `windows/src/Benson.Core/Audio/WakeAndSttController.cs` (3 çağrı noktasından `_appState.SttLanguage` aktarımı)
 - Groq (`whisper-large-v3-turbo`) veya OpenAI (`gpt-4o-mini-transcribe`) anahtarı bağlandığında Türkçe konuşma tanınır (`tr-TR`/`Turkish`/`Türkçe` → `tr`; `auto` → dil alanı gönderilmez).
 
-### C. %100 Ücretsiz, Sınırsız, Çevrimdışı Türkçe Whisper (Sherpa-ONNX)
+### C. %100 Ücretsiz, Sınırsız, Çevrimdışı Türkçe Whisper (`Sherpa-ONNX`) — Kurulum Sihirbazı ve Ayarlar Dahil
 - **Dosyalar:**
-  - `windows/src/Benson.Windows/Audio/SherpaParakeetStt.cs`
+  - `windows/src/Benson.Core/Models/CoreEnums.cs` (`ParakeetModelChoice.TurkishWhisper`, `"Türkçe (Whisper)"`, `"Whisper TR"`, `"whisper-tr"`, `"~198 MB"`)
+  - `windows/src/Benson.Core/Models/AppSettings.cs` (`TurkishWhisperRequiredFiles`, `RequiredFilesFor`)
+  - `windows/src/Benson.Core/State/AppState.cs` (`tr-*` sistem dilinde otomatik `TurkishWhisper` varsayılanı)
+  - `windows/src/Benson.Windows/Audio/SherpaParakeetStt.cs` (resmî SHA-256 sabitli `sherpa-onnx-whisper-base.tar.bz2` indirme, `ModelConfig.Whisper`, `Language = "tr"`, `FeatureDim = 80`, aynı ön ekli dosya eşleştirme ve Parakeet fallback)
   - `windows/src/Benson.Windows/UI/BensonApplication.cs` (`() => _state.SttLanguage` bağlantısı)
-- Mevcut `org.k2fsa.sherpa.onnx` bağımlılığı kullanılarak `OfflineRecognizerConfig.ModelConfig.Whisper` (`Language = "tr"`, `Task = "transcribe"`, `FeatureDim = 80`) desteği eklendi.
+- **Kurulum Sihirbazı (Setup) ve Ayarlar:**
+  - `English (v2)` ve `Multilingual (v3)` yanında **`Türkçe (Whisper)` (~198 MB)** tek tıkla indirilebilir 3. seçenek olarak görünür.
+  - Türkçe Windows kullananlarda (`tr-*`) varsayılan olarak seçili gelir ve resmî `k2-fsa/sherpa-onnx` arşivini SHA-256 doğrulamasıyla (`911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de`) `%LOCALAPPDATA%\Benson\Models\whisper-tr` klasörüne kurar.
+  - `base-encoder.int8.onnx`, `base-decoder.int8.onnx`, `base-tokens.txt` dosyaları kullanılır.
 - **İzolasyon ve hata toleransı:**
-  - Parakeet indirme/kurulu kontrolü (`CheckModelsExistOnDisk`) `whisper-tr` klasöründen tamamen ayrıldı.
-  - `whisper-tr` (veya içindeki çıkarılmış tek arşiv alt klasörü) içinden aynı ön ekli `encoder`/`decoder` ve `tokens.txt` çifti eşleştirilir.
+  - Parakeet indirme/kurulu kontrolü `whisper-tr` klasöründen ayrıdır.
   - `SttLanguage` açıkça `"en"` seçilirse Türkçe Whisper yerine Parakeet kullanılır.
-  - `"loaded"` kaydı model başarıyla oluşturulduktan sonra yazılır; bozuk/eksik Whisper dosyası yüklenemezse Parakeet kuruluysa otomatik olarak Parakeet'e dönülür.
-- **Nasıl etkinleştirilir:**
-  1. `k2-fsa/sherpa-onnx` releases sayfasından bir Whisper ONNX arşivi indirin (ör. `sherpa-onnx-whisper-tiny`, `sherpa-onnx-whisper-base` veya `sherpa-onnx-whisper-small`).
-  2. Arşivi (veya `*encoder*.onnx`, `*decoder*.onnx`, `*tokens*.txt` dosyalarını) şu klasöre koyun:
-     ```
-     %LOCALAPPDATA%\Benson\models\whisper-tr
-     ```
-  3. Benson yeniden başlatıldığında bu klasörü otomatik algılar (`$0`, sınırsız, çevrimdışı).
-  4. Klasör yoksa mevcut Parakeet v2/v3 davranışı bozulmadan devam eder.
+  - `"loaded"` kaydı `new OfflineRecognizer` başarılı olduktan sonra yazılır; bozuk/eksik Whisper dosyası yüklenemezse Parakeet kuruluysa otomatik fallback yapılır.
 
-### D. Birim Testleri
-- **Dosya:** `windows/src/Benson.Tests/TurkishSupportTests.cs`
-- `FoldTurkish`, geçerli/geçersiz Türkçe açma-kapatma komutları (sekme/pencere/explorer/virgüllü/bilinmeyen hedefler), `NormalizeLanguageTag`, Türkçe Whisper hallucination filtresi ve `auto` dil kodlamasını kapsar.
+### D. Birim Testleri ve Proje Kuralları
+- **Testler:** `windows/src/Benson.Tests/TurkishSupportTests.cs` ve `windows/src/Benson.Tests/SttAccuracyTests.cs` (`tr-TR` varsayılanı ve `TurkishWhisper` metadata kontrolleri dahil).
+- **Proje kural dosyası:** `AGENTS.md` (İngilizce).
 
 ## 2. Derleme, Test ve Çalıştırma
 
 ```powershell
-dotnet test "windows/src/Benson.Tests/Benson.Tests.csproj" --filter "FullyQualifiedName~TurkishSupportTests" --nologo
+dotnet test "windows/src/Benson.Tests/Benson.Tests.csproj" --filter "FullyQualifiedName~TurkishSupportTests|FullyQualifiedName~SttAccuracyTests" --nologo
 dotnet build "windows/src/Benson.Windows/Benson.Windows.csproj" -c Release --nologo
 ```
 
@@ -62,10 +59,12 @@ dotnet build "windows/src/Benson.Windows/Benson.Windows.csproj" -c Release --nol
 windows/src/Benson.Windows/bin/Release/net9.0-windows10.0.19041.0/Benson.exe
 ```
 
+### Önemli Ayar Notu (`%LOCALAPPDATA%\Benson\settings.json`)
+- Özel fork derlemenizin orijinal `kenveroworks/benson` sürümüyle üzerine yazılmaması için **`"UpdatesAutomatically": false`** tutun.
+- Çevrimdışı Türkçe Whisper için: `"SttMode": "Parakeet"`, `"ParakeetModelChoice": "TurkishWhisper"`, `"SttLanguage": "tr"`.
 - Eski kurulu Benson açıksa önce kapatın, ardından yeni `Benson.exe`'yi normal kullanıcı olarak (yönetici yetkisi olmadan) çalıştırın.
-- İkisi aynı ayar klasörünü paylaşır; OpenRouter anahtarınız korunur.
 
 ## 3. Bilinen / Doğrulanmamış Noktalar
-- `TurkishSupportTests` birim testleri ve `Release` derlemesi çalıştırılarak doğrulanmıştır.
+- `TurkishSupportTests` + `SttAccuracyTests` (**80/80 test**) ve `Release` derlemesi (**0 hata**) doğrulanmıştır.
 - Canlı sesli komut (yerel `whisper-tr` ONNX modeli ve Groq/OpenAI STT) ile masaüstü komut testleri kullanıcı tarafından yapılmalıdır.
-- `SettingsWindow` içinde `SttLanguage` seçici arayüzü henüz eklenmemiştir (varsayılan `"tr"` olarak çalışır; gerekirse ayar dosyasından `SttLanguage` değiştirilebilir).
+- `SettingsWindow` içinde `SttLanguage` seçici arayüzü henüz eklenmemiştir (varsayılan `"tr"` olarak çalışır; gerekirse `settings.json` içinden değiştirilebilir).
