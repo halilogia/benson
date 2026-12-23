@@ -17,6 +17,7 @@ public sealed class StepReductionTests
     {
         private long _loadedAt = long.MaxValue;
         public List<string> Pressed { get; } = [];
+        public int LastDepth { get; private set; }
         public void Open() => _loadedAt = Environment.TickCount64 + 400;
 
         public new RunningAppInfo GetFrontmostApp() => new(4242, "Google Chrome", "chrome");
@@ -27,6 +28,7 @@ public sealed class StepReductionTests
 
         public new AccessibilitySnapshot CaptureFrontmostSnapshot(int maxElements = 90, int maxDepth = 9, IReadOnlySet<string>? excludedAppNames = null)
         {
+            LastDepth = maxDepth;
             AXNodeSnapshot[] nodes = Environment.TickCount64 < _loadedAt
                 ? [Node(1, "button", "Old button")]
                 : Pressed.Contains("Profil")
@@ -83,6 +85,7 @@ public sealed class StepReductionTests
         Assert.That(report.Status, Is.EqualTo("completed"), report.ToJson());
         Assert.That(report.Turns, Is.EqualTo(1));
         Assert.That(browser.Pressed, Is.EqualTo(new[] { "Profil" }));
+        Assert.That(browser.LastDepth, Is.GreaterThanOrEqualTo(9), "the address bar sits eight levels deep in Chrome");
     }
 
     [Test, CancelAfter(60_000)]
@@ -117,6 +120,26 @@ public sealed class StepReductionTests
         var (report, browser, _, _) = await RunAsync(Plan($"{OpenHome},{{\"op\":\"press\",\"target\":\"Delete account\"}}", true, "Deleted"));
         Assert.That(report.Status, Is.EqualTo("declined"), report.ToJson());
         Assert.That(browser.Pressed, Is.Empty);
+    }
+
+    [Test, CancelAfter(60_000)]
+    public async Task WrongGuessOnAnOpenedPage_DoesNotWaitForTheModelsFullTimeout()
+    {
+        var (report, _, _, body) = await RunAsync(
+            Plan("{\"op\":\"open_url\",\"url\":\"https://x.com/\"}", false),
+            Plan("{\"op\":\"wait_for\",\"target\":\"Giriş yap\",\"timeout_ms\":15000}", false),
+            Plan("", true));
+        Assert.That(report.Status, Is.EqualTo("completed"), report.ToJson());
+        Assert.That(report.ElapsedSeconds, Is.LessThan(10));
+        Assert.That(body, Does.Contain("PLAN AHEAD").And.Contain("not on screen after waiting"));
+    }
+
+    [Test]
+    public void StillPage_EndsTheWait_OnlyAfterItHadTimeToLoad()
+    {
+        Assert.That(WaitPolicy.OpenedPageIsStill(2500, 2500), Is.False);
+        Assert.That(WaitPolicy.OpenedPageIsStill(4000, 500), Is.False);
+        Assert.That(WaitPolicy.OpenedPageIsStill(3000, 2000), Is.True);
     }
 
     [Test]
@@ -155,6 +178,8 @@ public sealed class StepReductionTests
     public void PrivateWindowsAndRunsThatTyped_AreNotLearned()
     {
         Assert.That(LearnedRoutes.LearnableAddress("https://x.com/home", Page("x.com/halilogia", "X - Google Chrome (Gizli)")), Is.Null);
+        var footer = Page("x.com/halilogia") with { Nodes = [.. Page("x.com/halilogia").Nodes, new(2, "link", "Gizlilik Politikası", null, 0, 0, 10, 10)] };
+        Assert.That(LearnedRoutes.LearnableAddress("https://x.com/", footer), Is.EqualTo("https://x.com/halilogia"));
         Assert.That(LearnedRoutes.IsNavigationOnly(["open_url", "press"]), Is.True);
         Assert.That(LearnedRoutes.IsNavigationOnly(["open_url", "type_text"]), Is.False);
     }
@@ -168,7 +193,10 @@ public sealed class StepReductionTests
             var routes = new LearnedRoutes(path);
             routes.Remember("Tarayıcıda Twitter profilimi aç.", "https://x.com/halilogia");
             Assert.That(routes.Find("twitter profilimi aç")?.Url, Is.EqualTo("https://x.com/halilogia"));
+            Assert.That(routes.Find("Tarayıcı da Twitter profilini aç.")?.Url, Is.EqualTo("https://x.com/halilogia"));
             Assert.That(routes.Find("twitter ayarlarımı aç"), Is.Null);
+            Assert.That(routes.Find("Tarayıcıda Twitter ayarlarımı aç"), Is.Null);
+            Assert.That(routes.Find("Tarayıcıda Instagram profilimi aç"), Is.Null);
 
             routes.Remember("Tarayıcıda Twitter profilimi aç", "https://x.com/yeni");
             Assert.That(new LearnedRoutes(path).Find("Tarayıcıda Twitter profilimi aç")?.Url, Is.EqualTo("https://x.com/yeni"));

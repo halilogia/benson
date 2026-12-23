@@ -50,6 +50,8 @@ public sealed class JarvisOrchestrator : IDisposable
     private readonly ActionJournal _journal;
     private readonly JarvisMemoryStore _memory;
     private readonly LearnedRoutes _routes;
+    private const int AddressBarDepth = 12;
+    private volatile bool _openedPageLoading;
     private readonly LocalWatcherManager _watcher;
     private readonly GuideModeController _guide;
     private readonly IAccessibilityEngine _ax;
@@ -580,7 +582,7 @@ public sealed class JarvisOrchestrator : IDisposable
                     trimmed, null, 1, _tools.DefaultBrowserName(), desktop, new SizeD(1920, 1080),
                     null, frame, cursor, [], [], 0, null, _state.EnableShellAndScripts,
                     _state.BackgroundModeEnabled, _state.EnablePrivacyShield, KnownAddressContext(trimmed), _memory.LoadPromptSnippet(),
-                    coordinateSpace: route.CoordSpace, extraTrustedNote: SpeechNote());
+                    coordinateSpace: route.CoordSpace, extraTrustedNote: WithPlanAhead(SpeechNote(), turn: 1));
                 List<ConversationMessage> msgs;
                 lock (_lock) msgs = [.. _sessionMessages.Select(m => m.Clone()), new ConversationMessage(ConversationRole.User, turnText, imageBase64: b64, imageWidth: (int?)frame?.EncodedSize.Width, imageHeight: (int?)frame?.EncodedSize.Height)];
                 var draftTier = frame is not null ? ModelTier.Vision : ModelTier.Fast;
@@ -1333,6 +1335,9 @@ public sealed class JarvisOrchestrator : IDisposable
     private string? SpeechNote() =>
         _state.ShouldListenInTurkish(turkishModelInstalled: true) ? TurkishSpeech.MishearingNote : null;
 
+    private static string WithPlanAhead(string? note, int turn) =>
+        string.IsNullOrEmpty(note) ? BatchExecutionPolicy.PlanAheadNote(turn) : $"{note}\n{BatchExecutionPolicy.PlanAheadNote(turn)}";
+
     private LearnedRoute? KnownRoute(string command) => _state.LearnRoutes ? _routes.Find(command) : null;
 
     private List<string>? KnownAddressContext(string command) =>
@@ -1351,7 +1356,8 @@ public sealed class JarvisOrchestrator : IDisposable
             return;
         }
         if (!LearnedRoutes.IsNavigationOnly(ops)) return;
-        var page = _ax.CaptureFrontmostSnapshot(40, 7, _state.ExcludedAppNameSet());
+        // Chrome keeps its address bar eight levels deep.
+        var page = _ax.CaptureFrontmostSnapshot(60, AddressBarDepth, _state.ExcludedAppNameSet());
         if (LearnedRoutes.LearnableAddress(openedUrl, page) is { } address && !ContainsSecretRawOrUnescaped(address))
             _routes.Remember(command, address);
     }
@@ -1436,6 +1442,7 @@ public sealed class JarvisOrchestrator : IDisposable
         var pendingCompletionCheck = CompletionCheckMode.None;
         int unseenResultRetries = 0;
         string? lastOpenedUrl = null;
+        _openedPageLoading = false;
         var executedOps = new List<string>();
         int? turnLimitOverride = TurnLimitOverride;
         int turnLimit = TurnBudgetPolicy.InitialLimit(turnLimitOverride);
@@ -1520,6 +1527,7 @@ public sealed class JarvisOrchestrator : IDisposable
             {
                 stepTimes.Add($"{done.Op} {turnClock.ElapsedMilliseconds - startedMs}");
                 executedOps.Add(done.Op);
+                if (done.Op is not ("wait_for" or "wait_ms")) _openedPageLoading = done.Op is "open_url" or "open_app";
                 if (done.Op is not ("open_url" or "open_app")) return;
                 openedInBatch = openedScreenUnread = true;
                 openedUrlInBatch = done.Op == "open_url" ? done.Url ?? done.Target ?? string.Empty : string.Empty;
@@ -1800,7 +1808,7 @@ public sealed class JarvisOrchestrator : IDisposable
                     turn == 1 ? _memory.LoadPromptSnippet() : null,
                     coordinateSpace: route.CoordSpace,
                     pinnedGoal: turn >= 2 ? activeUserCommand : null,
-                    extraTrustedNote: extraTrustedNoteForTurn,
+                    extraTrustedNote: WithPlanAhead(extraTrustedNoteForTurn, turn),
                     ocrTargetsBlock: ocrTargetsBlock,
                     filmstrip: activeFilmstrip);
 
@@ -3643,7 +3651,7 @@ public sealed class JarvisOrchestrator : IDisposable
                 if (paused) return new(false, PausePolicy.NotExecutedReason);
                 return matched
                     ? new(true, $"Saw \"{target}\"")
-                    : new(false, $"Timed out after {timeoutMs}ms waiting for \"{target}\"");
+                    : new(false, $"\"{target}\" is not on screen after waiting; choose from what is visible now");
             }
             case "read_text":
             {
@@ -4756,12 +4764,26 @@ public sealed class JarvisOrchestrator : IDisposable
             return (true, false);
 
         int timeoutMs = WaitPolicy.ClampedTimeout(requestedTimeoutMs, defaultTimeoutMs);
+        bool openedPage = _openedPageLoading;
+        if (openedPage) timeoutMs = Math.Min(timeoutMs, WaitPolicy.DefaultOpenExpectTimeoutMs);
         var deadline = DateTimeOffset.UtcNow.AddMilliseconds(timeoutMs);
         var excluded = _state.ExcludedAppNameSet();
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        long lastChangeMs = 0;
+        ulong lastHash = 0;
 
         while (true)
         {
             ct.ThrowIfCancellationRequested();
+            if (openedPage)
+            {
+                ulong hash = _vision.CurrentRingHash();
+                if (hash == 0 || lastHash == 0 || VisionMath.HammingDistance(hash, lastHash) > 2)
+                {
+                    lastHash = hash;
+                    lastChangeMs = waited.ElapsedMilliseconds;
+                }
+            }
             if (IsPausedByUser)
                 return (false, true);
 
@@ -4795,7 +4817,8 @@ public sealed class JarvisOrchestrator : IDisposable
                     return (true, false);
             }
 
-            if (DateTimeOffset.UtcNow >= deadline)
+            if (DateTimeOffset.UtcNow >= deadline ||
+                (openedPage && WaitPolicy.OpenedPageIsStill(waited.ElapsedMilliseconds, waited.ElapsedMilliseconds - lastChangeMs)))
                 return (false, false);
 
             int remainingMs = (int)Math.Max(20, (deadline - DateTimeOffset.UtcNow).TotalMilliseconds);

@@ -22,6 +22,15 @@ public static class WaitPolicy
     public static int ClampedWaitMs(int? requestedMs) =>
         Math.Clamp(requestedMs ?? DefaultWaitMs, MinWaitMs, MaxWaitMs);
 
+    /// <summary>
+    /// On a freshly opened page a text that is missing once the screen has stopped changing was usually a wrong guess.
+    /// </summary>
+    public const int OpenedPageMinWaitMs = 3000;
+    public const int OpenedPageStillMs = 2000;
+
+    public static bool OpenedPageIsStill(long waitedMs, long unchangedMs) =>
+        waitedMs >= OpenedPageMinWaitMs && unchangedMs >= OpenedPageStillMs;
+
     public static int DefaultExpectTimeoutFor(string op) =>
         op is "open_url" or "open_app" ? DefaultOpenExpectTimeoutMs : DefaultExpectTimeoutMs;
 

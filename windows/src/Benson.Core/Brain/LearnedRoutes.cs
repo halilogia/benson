@@ -25,8 +25,6 @@ public sealed partial class LearnedRoutes(string filePath)
         "open_url", "open_app", "press", "click", "ocr_click", "ax_press", "scroll", "hover", "zoom", "wait_for", "wait_ms"
     };
 
-    private static readonly string[] PrivateWindowMarkers = ["incognito", "inprivate", "private browsing", "gizli"];
-
     private readonly object _lock = new();
 
     // The address comes from a web page's bar, so only a short plain path is accepted: no query, no free text.
@@ -36,6 +34,10 @@ public sealed partial class LearnedRoutes(string filePath)
     // Long numbers mean one post, order or video, which is not where the same command should land next time.
     [GeneratedRegex(@"\d{6,}", RegexOptions.CultureInvariant)]
     private static partial Regex LongNumber();
+
+    // Whole words only: "Gizlilik" (privacy) is in the footer of most Turkish pages.
+    [GeneratedRegex(@"\b(incognito|inprivate|private browsing|gizli)\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex PrivateWindowMarker();
 
     public static bool IsNavigationOnly(IEnumerable<string> ops) => ops.All(NavigationOps.Contains);
 
@@ -66,8 +68,8 @@ public sealed partial class LearnedRoutes(string filePath)
         PlainPath().IsMatch(uri.AbsolutePath.TrimEnd('/')) && !LongNumber().IsMatch(uri.AbsolutePath);
 
     private static bool IsPrivateWindow(AccessibilitySnapshot page) =>
-        page.Nodes.Select(n => n.Title).Append(page.WindowTitle).Any(text =>
-            PrivateWindowMarkers.Any(m => (text ?? string.Empty).Contains(m, StringComparison.OrdinalIgnoreCase)));
+        PrivateWindowMarker().IsMatch(page.WindowTitle ?? string.Empty) ||
+        page.Nodes.Any(n => n.Role == "button" && PrivateWindowMarker().IsMatch(n.Title ?? string.Empty));
 
     public LearnedRoute? Find(string command)
     {
@@ -113,15 +115,30 @@ public sealed partial class LearnedRoutes(string filePath)
     public static string ContextBlock(LearnedRoute route) =>
         $"KNOWN ADDRESS (where an earlier, similar command ended):\n\"{route.Command}\" -> {route.Url}";
 
-    private static HashSet<string> Words(string text) =>
-        [.. VoiceCommandParsers.FoldTurkish(text)
+    /// <summary>Words that carry the meaning; "aç", "da" and "ve" are left out unless there is nothing else.</summary>
+    private static HashSet<string> Words(string text)
+    {
+        var all = VoiceCommandParsers.FoldTurkish(text)
             .Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
             .Select(w => new string([.. w.Where(char.IsLetterOrDigit)]))
-            .Where(w => w.Length > 0)];
+            .Where(w => w.Length > 0)
+            .ToHashSet();
+        var meaningful = all.Where(w => w.Length > 2).ToHashSet();
+        return meaningful.Count > 0 ? meaningful : all;
+    }
+
+    // Speech recognition and Turkish suffixes change word endings: "profilimi" / "profilini", "tarayıcı" / "tarayıcıda".
+    private static bool SameWord(string a, string b)
+    {
+        if (a == b) return true;
+        int shared = 0;
+        while (shared < a.Length && shared < b.Length && a[shared] == b[shared]) shared++;
+        return shared >= 5 && shared >= 0.7 * Math.Max(a.Length, b.Length);
+    }
 
     private static double Overlap(HashSet<string> a, HashSet<string> b)
     {
-        int shared = a.Count(b.Contains);
+        int shared = Math.Min(a.Count(w => b.Any(o => SameWord(w, o))), b.Count(w => a.Any(o => SameWord(w, o))));
         int all = a.Count + b.Count - shared;
         return all == 0 ? 0 : (double)shared / all;
     }
