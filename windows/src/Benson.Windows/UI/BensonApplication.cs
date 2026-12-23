@@ -933,7 +933,8 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
 
     private void SyncParakeetResidency()
     {
-        bool shouldLoad = _state.IsSessionAwake
+        // The Turkish model is small but takes seconds to load, so it stays loaded between commands.
+        bool shouldLoad = (_state.IsSessionAwake || _state.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming)
                           && _state.SttMode is STTProviderMode.Parakeet or STTProviderMode.Earlybird
                           && _parakeet.IsModelDownloaded;
         if (shouldLoad == _lastParakeetShouldLoad) return;

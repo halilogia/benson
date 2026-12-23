@@ -42,6 +42,10 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
   - Akışlı transducer olduğu için `OnlineRecognizer` kullanır (`windows/src/Benson.Windows/Audio/LocalSpeechDecoder.cs`).
   - Lisans: mihu Community License. Yıllık geliri 500.000 doların altında olanlara ücretsiz, "Powered by mihu" ibaresi zorunlu, ticari kullanımda kayıt istenebilir. Model depoya konmaz, kullanıcı resmî kaynaktan indirir.
 - **Karşılaştırma (2026-12-23, 15 komut, gerçek kullanıcı sesi, kelime hatası):** whisper-base %67, whisper-small %41, `seda-v0.2-tiny` %27, `seda-v0.2` %20, **mihu %14**. whisper-small daha büyük, yavaş ve hatalı olduğu için eklenmedi.
+- **İngilizce ön dinleyici yalnız tetikleyicidir (`WakeAndSttController.cs`):** Earlybird Türkçe bilmez. Türkçe model kuruluysa Earlybird konuşmanın başını ve sonunu bulur, komut metnine yalnız Türkçe model karar verir. Önceden Türkçe sonuç kısa kaldığında "kırpılmış" sayılıp yerine İngilizce uydurma metin kullanılıyordu.
+  - Türkçe model bir şey duymazsa komut çalışmaz; İngilizce metne dönülmez.
+  - Türkçe (mihu) modeli komutlar arasında bellekte kalır, çünkü yüklenmesi birkaç saniye sürüyor.
+  - Bilinen eksik: onay sorusuna sesle "evet/hayır" demek ve canlı önizleme hâlâ İngilizce ön dinleyiciye bağlı.
 - **İzolasyon ve hata toleransı:**
   - Parakeet indirme/kurulu kontrolü `whisper-tr` klasöründen ayrıdır.
   - `SttLanguage` açıkça `"en"` seçilirse Türkçe Whisper yerine Parakeet kullanılır.

@@ -2089,8 +2089,28 @@ public sealed class WakeAndSttController : IDisposable
         events.Add(() => LiveDictationDelta?.Invoke(chunk));
     }
 
+    /// <summary>
+    /// The live engine only knows English. With a local Turkish model its text is noise: it may start and end a
+    /// capture, but must never decide what was said.
+    /// </summary>
+    private bool LiveTextIsTriggerOnly() =>
+        !_appState.SttMode.IsCloud() &&
+        _appState.SttMode != STTProviderMode.WindowsLocal &&
+        _appState.ParakeetModelChoice is ParakeetModelChoice.TurkishStreaming or ParakeetModelChoice.TurkishWhisper &&
+        _parakeet.IsModelDownloaded;
+
+    private bool SpeechIsNotEnglish() =>
+        LiveTextIsTriggerOnly() || CloudSttClient.NormalizeLanguageTag(_appState.SttLanguage) is { Length: > 0 } lang && lang is not ("en" or "auto");
+
+    /// <summary>The length check that guards against clipped transcripts compares English with English only.</summary>
+    private (string Text, bool UsedRefined) ChooseTranscript(string live, string refined) =>
+        SpeechIsNotEnglish() && !string.IsNullOrWhiteSpace(refined)
+            ? (refined.Trim(), true)
+            : VoiceCommandParsers.SelectBestRefinedTranscriptDetailed(live, refined);
+
     private void CommitCommand()
     {
+        bool triggerOnly = LiveTextIsTriggerOnly();
         bool steering;
         bool wasLiveDictating;
         bool wasPureLiveScroll;
@@ -2135,7 +2155,7 @@ public sealed class WakeAndSttController : IDisposable
         }
 
         bool needsGeminiAudio = fromOpenSession && _appState.HasGeminiDecisionKey;
-        bool allowEarlybirdEmptyPtt = usedEarlybird && wasPtt;
+        bool allowEarlybirdEmptyPtt = usedEarlybird && (wasPtt || (triggerOnly && wasWakeCaptured));
         short[] pcmSnapshot = (!wasLiveDictating && (cmd.Length > 0 || allowEarlybirdEmptyPtt) &&
                                (_appState.SttMode != STTProviderMode.WindowsLocal || needsGeminiAudio))
             ? SnapshotCommandAudio()
@@ -2191,7 +2211,7 @@ public sealed class WakeAndSttController : IDisposable
         }
 
         var wakeWord = _appState.WakeWord;
-        if (!steering && VoiceTurnPolicy.IsDirectSleepCommand(cmd, wakeWord))
+        if (!steering && !triggerOnly && VoiceTurnPolicy.IsDirectSleepCommand(cmd, wakeWord))
         {
             lock (_stateLock)
             {
@@ -2211,7 +2231,7 @@ public sealed class WakeAndSttController : IDisposable
         if (steering)
         {
             if (usedEarlybird && isRunning) BeginRecognitionSession();
-            if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, allowShortAnswers: false))
+            if (!triggerOnly && fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, allowShortAnswers: false))
             {
                 if (!usedEarlybird && isRunning) BeginRecognitionSession();
                 return;
@@ -2236,8 +2256,9 @@ public sealed class WakeAndSttController : IDisposable
                 {
                     var refined = await TranscribeWithParakeetAsync(pcmSnapshot, wakeWord, wasWakeCaptured, ct).ConfigureAwait(false);
                     if (ct.IsCancellationRequested) return;
+                    if (triggerOnly && refined is null) return;
                     var finalNote = refined is { Text.Length: > 0 }
-                        ? VoiceCommandParsers.SelectBestRefinedTranscript(cmd, refined.Value.Text)
+                        ? ChooseTranscript(cmd, refined.Value.Text).Text
                         : cmd;
                     if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(finalNote, wakeWord, allowShortAnswers: false))
                         return;
@@ -2260,7 +2281,7 @@ public sealed class WakeAndSttController : IDisposable
             float cachedMinConf = cachedEarlybirdUpdate is { Words.Count: > 0 }
                 ? cachedEarlybirdUpdate.MinCommandWordConfidence(wakeWord, wasWakeCaptured)
                 : 0.0f;
-            bool isTentativeOpenNoise = fromOpenSession &&
+            bool isTentativeOpenNoise = !triggerOnly && fromOpenSession &&
                                         !allowEarlybirdEmptyPtt &&
                                         VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord);
             if (isTentativeOpenNoise && cachedMinConf >= 0.90f)
@@ -2309,7 +2330,7 @@ public sealed class WakeAndSttController : IDisposable
                                        cloudChoice is null &&
                                        _parakeet.IsModelDownloaded &&
                                        pcmSnapshot.Length >= MinSpeechClipSamples &&
-                                       EarlybirdLocalStt.ShouldRefineWithParakeet(cachedEarlybirdUpdate, cmd, wakeWord, wasWakeCaptured);
+                                       (triggerOnly || EarlybirdLocalStt.ShouldRefineWithParakeet(cachedEarlybirdUpdate, cmd, wakeWord, wasWakeCaptured));
 
             _ = Task.Run(async () =>
             {
@@ -2359,14 +2380,14 @@ public sealed class WakeAndSttController : IDisposable
                         : 0.0f;
                     int confPct = (int)MathF.Round(minConf * 100.0f);
 
-                    if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(resolvedCmd, wakeWord))
+                    if (!triggerOnly && fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(resolvedCmd, wakeWord))
                     {
                         ClearCommittingIfCurrent(refineId);
                         ResetPhaseToSleepingIfIdle();
                         return;
                     }
 
-                    if (minConf >= 0.98f && VoiceTurnPolicy.IsDirectSleepCommand(resolvedCmd, wakeWord))
+                    if (!triggerOnly && minConf >= 0.98f && VoiceTurnPolicy.IsDirectSleepCommand(resolvedCmd, wakeWord))
                     {
                         ClearCommittingIfCurrent(refineId);
                         SleepRequested?.Invoke();
@@ -2396,7 +2417,7 @@ public sealed class WakeAndSttController : IDisposable
                         }
                         else if (_parakeet.IsModelDownloaded &&
                                  pcmSnapshot.Length >= MinSpeechClipSamples &&
-                                 EarlybirdLocalStt.ShouldRefineWithParakeet(finalUpdate, resolvedCmd, wakeWord, wasWakeCaptured))
+                                 (triggerOnly || EarlybirdLocalStt.ShouldRefineWithParakeet(finalUpdate, resolvedCmd, wakeWord, wasWakeCaptured)))
                         {
                             var pk = await TranscribeWithParakeetAsync(pcmSnapshot, wakeWord, wasWakeCaptured, localCt).ConfigureAwait(false);
                             if (pk is { } p) refinedResult = (p.Text, p.LatencyMs, _appState.ParakeetModelChoice.ShortName());
@@ -2405,11 +2426,22 @@ public sealed class WakeAndSttController : IDisposable
 
                     if (localCt.IsCancellationRequested || !IsActiveRefine(refineId)) return;
 
+                    if (triggerOnly &&
+                        (refinedResult is null || fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(refinedResult.Value.Text, wakeWord)))
+                    {
+                        _appState.AppendLog(refinedResult is null
+                            ? $"STT ({_appState.ParakeetModelChoice.ShortName()}): no speech recognized"
+                            : $"STT ({refinedResult.Value.Label}): ignored '{refinedResult.Value.Text}'");
+                        ClearCommittingIfCurrent(refineId);
+                        ResetPhaseToSleepingIfIdle();
+                        return;
+                    }
+
                     if (refinedResult is { Text.Length: > 0 } r)
                     {
                         // Prefer the full Parakeet/Cloud transcript (keeping only the >35% clipping guard)
                         // instead of span-splicing over confident-but-wrong Earlybird 4-bit words.
-                        var (chosenText, usedRefined) = VoiceCommandParsers.SelectBestRefinedTranscriptDetailed(resolvedCmd, r.Text);
+                        var (chosenText, usedRefined) = ChooseTranscript(resolvedCmd, r.Text);
                         _appState.AppendLog(usedRefined
                             ? $"STT (Earlybird {confPct}% -> {r.Label} {r.LatencyMs}ms): {chosenText}"
                             : $"STT (kept Earlybird {confPct}% - {r.Label} clipped '{r.Text}'): {chosenText}");
@@ -2535,7 +2567,7 @@ public sealed class WakeAndSttController : IDisposable
                     string finalCmd = cmd;
                     if (refined is { Text.Length: > 0 } r)
                     {
-                        var (chosenText, usedRefined) = VoiceCommandParsers.SelectBestRefinedTranscriptDetailed(cmd, r.Text);
+                        var (chosenText, usedRefined) = ChooseTranscript(cmd, r.Text);
                         finalCmd = chosenText;
                         _appState.AppendLog(usedRefined
                             ? $"STT ({label} {r.LatencyMs}ms): {finalCmd}"

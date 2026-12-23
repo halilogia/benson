@@ -602,9 +602,72 @@ public sealed class VoiceTurnPolicyTests
         }
     }
 
+    /// <summary>The live engine hears Turkish as English noise; the local Turkish model must decide the command.</summary>
+    [TestCase("Benson to eat her probably much now", "Twitter profilimi aç.", "Twitter profilimi aç.")]
+    [TestCase("Benson he turned him as though at the sheer thrilled to the masters", "Benson, sesi kapat.", "sesi kapat")]
+    [TestCase("Benson open YouTube", "", null)]
+    public async Task LocalTurkishModel_DecidesTheCommand_NotTheEnglishLiveText(string live, string turkish, string? expected)
+    {
+        var tempDir = Directory.CreateTempSubdirectory("benson-turkish-stt-").FullName;
+        var state = new AppState(new InMemorySecretStore(), settingsPath: Path.Combine(tempDir, "settings.json"), eventsLogPath: Path.Combine(tempDir, "events.log"))
+        {
+            SttMode = STTProviderMode.Parakeet,
+            ParakeetModelChoice = ParakeetModelChoice.TurkishStreaming,
+            SttLanguage = "tr",
+            WakeWord = "benson",
+            EnableChimes = false,
+            UseSileroVad = false
+        };
+        var capture = new FakeAudioCaptureService();
+        using var earlybird = new EarlybirdLocalStt();
+        using var parakeet = new FakeParakeetStt { Transcript = turkish };
+        using var silero = new FakeSileroVad();
+        using var winSpeech = new FakeWindowsSpeechEngine();
+        using var cues = new FakeSoundCuePlayer();
+        using var controller = new WakeAndSttController(
+            state, new InMemorySecretStore(), capture, earlybird, parakeet, silero, winSpeech, cues, hasRunningTask: () => false);
+        var committed = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        controller.CommandCommitted += (cmd, _) => committed.Enqueue(cmd);
+        try
+        {
+            controller.Start();
+            controller.HandleTranscriptForTest(live, isFinal: false);
+            capture.Raise(16_000);
+            controller.HandleTranscriptForTest(live, isFinal: true);
+            for (int i = 0; i < 100 && (parakeet.Calls == 0 || (expected is not null && committed.IsEmpty)); i++)
+                await Task.Delay(20);
+            if (expected is null) await Task.Delay(200);
+
+            Assert.That(parakeet.Calls, Is.EqualTo(1));
+            Assert.That(committed.ToArray(), Is.EqualTo(expected is null ? Array.Empty<string>() : [expected]));
+        }
+        finally
+        {
+            controller.Stop();
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [TestCase("Tarayıcıda Twitter profilimi aç.")]
+    [TestCase("Bir tane site vardı. Şifre oluşturma sitesi, oyun gibi. Onu açabilir misin?")]
+    [TestCase("TikTok aç ve oynatmaya başla.")]
+    [TestCase("Ekrandaki hatayı bana açıkla")]
+    [TestCase("Sesi kapat")]
+    [TestCase("Evet")]
+    public void TurkishCommands_AreNotDroppedAsSideConversation(string text)
+    {
+        Assert.That(VoiceTurnPolicy.ShouldDropOpenMicCommand(text, filterEnabled: true), Is.False);
+        Assert.That(VoiceTurnPolicy.IsTrivialOpenSessionNoise(text, "benson"), Is.False);
+    }
+
     private sealed class FakeAudioCaptureService : IAudioCaptureService
     {
-        public event Action<float[], short[]>? AudioFrameCaptured16k { add { } remove { } }
+        public event Action<float[], short[]>? AudioFrameCaptured16k;
+        public void Raise(int samples)
+        {
+            for (int sent = 0; sent < samples; sent += 1_600)
+                AudioFrameCaptured16k?.Invoke(new float[1_600], new short[1_600]);
+        }
         public bool IsRunning { get; private set; }
         public bool IsVoiceProcessingEnabled { get; private set; }
         public string? SelectedDeviceId { get; private set; }
@@ -636,13 +699,19 @@ public sealed class VoiceTurnPolicyTests
 
     private sealed class FakeParakeetStt : IParakeetStt
     {
-        public bool IsModelDownloaded => false;
+        public string? Transcript { get; init; }
+        public int Calls { get; private set; }
+        public bool IsModelDownloaded => Transcript is not null;
         public bool IsLoadedInRam => false;
         public Task<bool> WarmLoadIfInstalledAsync(CancellationToken ct = default) => Task.FromResult(false);
         public Task<bool> DownloadModelAsync(IProgress<string>? status = null, CancellationToken ct = default) => Task.FromResult(false);
         public Task UnloadFromMemoryAsync() => Task.CompletedTask;
         public void RemoveDownloadedModel() { }
-        public Task<string> TranscribePcm16Async(short[] pcm16k, string wakeWord = "benson", CancellationToken ct = default) => Task.FromResult(string.Empty);
+        public Task<string> TranscribePcm16Async(short[] pcm16k, string wakeWord = "benson", CancellationToken ct = default)
+        {
+            Calls++;
+            return Task.FromResult(Transcript ?? string.Empty);
+        }
         public void Dispose() { }
     }
 
