@@ -40,6 +40,8 @@ public sealed class TurkishSupportTests
     [TestCase("chrome'u kapat", true, "chrome")]
     [TestCase("not defterini kapat", true, "notepad")]
     [TestCase("spotify kapatır mısın", true, "spotify")]
+    [TestCase("Krom'u kapat!", true, "chrome")]
+    [TestCase("YouTube'u aç.", false, "youtube")]
     public void TryExtractTurkishOpenCloseTarget_MatchesValidCommands(string input, bool expectedClose, string expectedTarget)
     {
         bool ok = VoiceCommandParsers.TryExtractTurkishOpenCloseTarget(input, out bool isClose, out string target);
@@ -189,10 +191,10 @@ public sealed class TurkishSupportTests
     }
 
     [Test]
-    public void WhisperSmall_HasItsOwnFolderAndFiles()
+    public void TurkishStreaming_HasItsOwnFolderAndFiles()
     {
-        var small = Benson.Core.Models.ParakeetModelChoice.TurkishWhisperSmall;
-        Assert.That(Benson.Core.Models.BensonPaths.ParakeetModelDirectoryFor(small), Does.EndWith("whisper-tr-small"));
-        Assert.That(Benson.Core.Models.BensonPaths.RequiredFilesFor(small), Has.All.StartsWith("small-"));
+        var choice = Benson.Core.Models.ParakeetModelChoice.TurkishStreaming;
+        Assert.That(Benson.Core.Models.BensonPaths.ParakeetModelDirectoryFor(choice), Does.EndWith("turkish-stt-66m-v2"));
+        Assert.That(Benson.Core.Models.BensonPaths.RequiredFilesFor(choice), Does.Contain("joiner.int8.onnx"));
     }
 }

@@ -418,7 +418,7 @@ public sealed class SttAccuracyTests
         Assert.That(AppState.ResolveDefaultParakeetChoice(null, hasV2Cached: true, hasV3Cached: true, "en-US"), Is.EqualTo(ParakeetModelChoice.EnglishV2));
         Assert.That(AppState.ResolveDefaultParakeetChoice(null, hasV2Cached: false, hasV3Cached: false, "en-US"), Is.EqualTo(ParakeetModelChoice.EnglishV2));
         Assert.That(AppState.ResolveDefaultParakeetChoice(null, hasV2Cached: false, hasV3Cached: false, "pt-BR"), Is.EqualTo(ParakeetModelChoice.MultilingualV3));
-        Assert.That(AppState.ResolveDefaultParakeetChoice(null, hasV2Cached: false, hasV3Cached: false, "tr-TR"), Is.EqualTo(ParakeetModelChoice.TurkishWhisper));
+        Assert.That(AppState.ResolveDefaultParakeetChoice(null, hasV2Cached: false, hasV3Cached: false, "tr-TR"), Is.EqualTo(ParakeetModelChoice.TurkishStreaming));
 
         Assert.That(ParakeetModelChoice.EnglishV2.ShortName(), Is.EqualTo("Parakeet v2"));
         Assert.That(ParakeetModelChoice.EnglishV2.ArchiveDirectoryName(), Is.EqualTo("sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"));

@@ -31,16 +31,17 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
 - **Dosyalar:**
   - `windows/src/Benson.Core/Models/CoreEnums.cs` (`ParakeetModelChoice.TurkishWhisper`, `"Türkçe (Whisper)"`, `"Whisper TR"`, `"whisper-tr"`, `"~198 MB"`)
   - `windows/src/Benson.Core/Models/AppSettings.cs` (`TurkishWhisperRequiredFiles`, `RequiredFilesFor`)
-  - `windows/src/Benson.Core/State/AppState.cs` (`tr-*` sistem dilinde otomatik `TurkishWhisper` varsayılanı)
+  - `windows/src/Benson.Core/State/AppState.cs` (`tr-*` sistem dilinde otomatik `TurkishStreaming` varsayılanı)
   - `windows/src/Benson.Windows/Audio/SherpaParakeetStt.cs` (resmî SHA-256 sabitli `sherpa-onnx-whisper-base.tar.bz2` indirme, `ModelConfig.Whisper`, `Language = "tr"`, `FeatureDim = 80`, aynı ön ekli dosya eşleştirme ve Parakeet fallback)
   - `windows/src/Benson.Windows/UI/BensonApplication.cs` (`() => _state.SttLanguage` bağlantısı)
 - **Kurulum Sihirbazı (Setup) ve Ayarlar:**
   - `English (v2)` ve `Multilingual (v3)` yanında **`Türkçe (Whisper)` (~198 MB)** tek tıkla indirilebilir 3. seçenek olarak görünür.
-  - Türkçe Windows kullananlarda (`tr-*`) varsayılan olarak seçili gelir ve resmî `k2-fsa/sherpa-onnx` arşivini SHA-256 doğrulamasıyla (`911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de`) `%LOCALAPPDATA%\Benson\Models\whisper-tr` klasörüne kurar.
+  - Seçilince resmî `k2-fsa/sherpa-onnx` arşivini SHA-256 doğrulamasıyla (`911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de`) `%LOCALAPPDATA%\Benson\Models\whisper-tr` klasörüne kurar.
   - `base-encoder.int8.onnx`, `base-decoder.int8.onnx`, `base-tokens.txt` dosyaları kullanılır.
-- **`Türkçe (small)` seçeneği (~610 MB indirme, diskte ~375 MB):** resmî `sherpa-onnx-whisper-small` arşivi `whisper-tr-small` klasörüne kurulur (SHA-256 `486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6`). `Türkçe (Whisper)` adı `Türkçe (base)` oldu.
-  - **Ölçüm (2026-12-23, 15 cümle, Windows "Tolga" sentetik sesi, 4 iş parçacığı):** temiz seste kelime hatası base %53, small %47; medyan süre 0,5 sn ve 1,2 sn. 5 dB gürültüde ikisi de 15 cümlenin hiçbirini tam doğru çözemedi. Gerçek insan sesiyle ölçülmedi. Fark küçük olduğu için varsayılan `base` kaldı.
-- **Yerel model karşılaştırması (2026-12-23, 15 komut, gerçek kullanıcı sesi):** kelime hatası whisper-base %67, whisper-small %35, `seda-v0.2-tiny` %29, `seda-v0.2` %25. seda henüz Benson'a **bağlı değil**.
+- **`Türkçe (mihu)` seçeneği (~68 MB, önerilen):** [`mihuai/turkish-stt-66m-v2`](https://huggingface.co/mihuai/turkish-stt-66m-v2) modeli, dosya başına SHA-256 doğrulamasıyla `turkish-stt-66m-v2` klasörüne kurulur. Türkçe Windows'ta (`tr-*`) yeni varsayılan budur. **Powered by mihu.**
+  - Akışlı transducer olduğu için `OnlineRecognizer` kullanır (`windows/src/Benson.Windows/Audio/LocalSpeechDecoder.cs`).
+  - Lisans: mihu Community License. Yıllık geliri 500.000 doların altında olanlara ücretsiz, "Powered by mihu" ibaresi zorunlu, ticari kullanımda kayıt istenebilir. Model depoya konmaz, kullanıcı resmî kaynaktan indirir.
+- **Karşılaştırma (2026-12-23, 15 komut, gerçek kullanıcı sesi, kelime hatası):** whisper-base %67, whisper-small %41, `seda-v0.2-tiny` %27, `seda-v0.2` %20, **mihu %14**. whisper-small daha büyük, yavaş ve hatalı olduğu için eklenmedi.
 - **İzolasyon ve hata toleransı:**
   - Parakeet indirme/kurulu kontrolü `whisper-tr` klasöründen ayrıdır.
   - `SttLanguage` açıkça `"en"` seçilirse Türkçe Whisper yerine Parakeet kullanılır.
@@ -75,7 +76,7 @@ windows/src/Benson.Windows/bin/Release/net9.0-windows10.0.19041.0/Benson.exe
 
 ### Önemli Ayar Notu (`%LOCALAPPDATA%\Benson\settings.json`)
 - Özel fork derlemenizin orijinal `kenveroworks/benson` sürümüyle üzerine yazılmaması için **`"UpdatesAutomatically": false`** tutun.
-- Çevrimdışı Türkçe Whisper için: `"SttMode": "Parakeet"`, `"ParakeetModelChoice": "TurkishWhisper"`, `"SttLanguage": "tr"`.
+- Çevrimdışı Türkçe için: `"SttMode": "Parakeet"`, `"ParakeetModelChoice": "TurkishStreaming"`, `"SttLanguage": "tr"`.
 - Eski kurulu Benson açıksa önce kapatın, ardından yeni `Benson.exe`'yi normal kullanıcı olarak (yönetici yetkisi olmadan) çalıştırın.
 
 ## 3. Bilinen / Doğrulanmamış Noktalar

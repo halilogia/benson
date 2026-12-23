@@ -41,6 +41,7 @@
   <!-- Parakeet and Silero VAD are shared with the Windows app; the sources are portable C# over sherpa-onnx. -->
   <ItemGroup>
     <Compile Include="..\..\..\windows\src\Benson.Windows\Audio\SherpaParakeetStt.cs" Link="Shared\SherpaParakeetStt.cs" />
+    <Compile Include="..\..\..\windows\src\Benson.Windows\Audio\LocalSpeechDecoder.cs" Link="Shared\LocalSpeechDecoder.cs" />
     <Compile Include="..\..\..\windows\src\Benson.Windows\Audio\SherpaSileroVad.cs" Link="Shared\SherpaSileroVad.cs" />
   </ItemGroup>
 

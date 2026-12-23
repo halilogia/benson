@@ -85,7 +85,7 @@ public enum ParakeetModelChoice
     EnglishV2,
     MultilingualV3,
     TurkishWhisper,
-    TurkishWhisperSmall
+    TurkishStreaming
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
@@ -251,15 +251,12 @@ public static class CoreEnumExtensions
     public static bool UsesEarlybirdTriggerWhenAvailable(this STTProviderMode mode) =>
         mode != STTProviderMode.WindowsLocal;
 
-    public static bool IsTurkishWhisper(this ParakeetModelChoice choice) =>
-        choice is ParakeetModelChoice.TurkishWhisper or ParakeetModelChoice.TurkishWhisperSmall;
-
     public static string DisplayName(this ParakeetModelChoice choice) => choice switch
     {
         ParakeetModelChoice.EnglishV2 => "English (v2)",
         ParakeetModelChoice.MultilingualV3 => "Multilingual (v3)",
-        ParakeetModelChoice.TurkishWhisper => "Türkçe (base)",
-        ParakeetModelChoice.TurkishWhisperSmall => "Türkçe (small)",
+        ParakeetModelChoice.TurkishWhisper => "Türkçe (Whisper)",
+        ParakeetModelChoice.TurkishStreaming => "Türkçe (mihu)",
         _ => choice.ToString()
     };
 
@@ -268,7 +265,7 @@ public static class CoreEnumExtensions
         ParakeetModelChoice.EnglishV2 => "Parakeet v2",
         ParakeetModelChoice.MultilingualV3 => "Parakeet v3",
         ParakeetModelChoice.TurkishWhisper => "Whisper TR",
-        ParakeetModelChoice.TurkishWhisperSmall => "Whisper TR small",
+        ParakeetModelChoice.TurkishStreaming => "mihu TR",
         _ => "Parakeet"
     };
 
@@ -277,7 +274,7 @@ public static class CoreEnumExtensions
         ParakeetModelChoice.EnglishV2 => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8",
         ParakeetModelChoice.MultilingualV3 => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
         ParakeetModelChoice.TurkishWhisper => "whisper-tr",
-        ParakeetModelChoice.TurkishWhisperSmall => "whisper-tr-small",
+        ParakeetModelChoice.TurkishStreaming => "turkish-stt-66m-v2",
         _ => "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8"
     };
 
@@ -286,7 +283,7 @@ public static class CoreEnumExtensions
         ParakeetModelChoice.EnglishV2 => "~460 MB",
         ParakeetModelChoice.MultilingualV3 => "~640 MB",
         ParakeetModelChoice.TurkishWhisper => "~198 MB",
-        ParakeetModelChoice.TurkishWhisperSmall => "~610 MB",
+        ParakeetModelChoice.TurkishStreaming => "~68 MB",
         _ => "~460 MB"
     };
 

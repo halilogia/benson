@@ -118,17 +118,18 @@ public static class BensonPaths
         "base-tokens.txt"
     ];
 
-    public static readonly string[] TurkishWhisperSmallRequiredFiles =
+    public static readonly string[] TurkishStreamingRequiredFiles =
     [
-        "small-encoder.int8.onnx",
-        "small-decoder.int8.onnx",
-        "small-tokens.txt"
+        "encoder.int8.onnx",
+        "decoder.int8.onnx",
+        "joiner.int8.onnx",
+        "tokens.txt"
     ];
 
     public static string[] RequiredFilesFor(ParakeetModelChoice choice) => choice switch
     {
         ParakeetModelChoice.TurkishWhisper => TurkishWhisperRequiredFiles,
-        ParakeetModelChoice.TurkishWhisperSmall => TurkishWhisperSmallRequiredFiles,
+        ParakeetModelChoice.TurkishStreaming => TurkishStreamingRequiredFiles,
         _ => ParakeetRequiredFiles
     };
 

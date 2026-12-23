@@ -1809,7 +1809,7 @@ public static class VoiceCommandParsers
         ["youtube"] = "youtube", ["youtubu"] = "youtube", ["youtupu"] = "youtube",
         ["youtubeyi"] = "youtube", ["youtubeu"] = "youtube", ["yutub"] = "youtube",
         ["yutubu"] = "youtube", ["yutube"] = "youtube",
-        ["chrome"] = "chrome", ["chromeu"] = "chrome", ["krome"] = "chrome",
+        ["chrome"] = "chrome", ["chromeu"] = "chrome", ["krome"] = "chrome", ["krom"] = "chrome",
         ["tarayici"] = "chrome", ["tarayıcı"] = "chrome", ["tarayiciyi"] = "chrome", ["tarayıcıyı"] = "chrome",
         ["not defteri"] = "notepad", ["not defterini"] = "notepad", ["notepad"] = "notepad", ["notepadi"] = "notepad",
         ["hesap makinesi"] = "calculator", ["hesap makinesini"] = "calculator", ["calculator"] = "calculator",

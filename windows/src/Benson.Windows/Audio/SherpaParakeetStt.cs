@@ -27,7 +27,17 @@ public sealed class SherpaParakeetStt : IParakeetStt
     public const string ExpectedArchiveSha256 = "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1";
     public const string ExpectedTurkishWhisperArchiveSha256 = "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de";
 
-    public const string ExpectedTurkishWhisperSmallArchiveSha256 = "486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6";
+
+    // mihu turkish-stt-66m-v2 ships as separate files at a pinned revision, each with its own SHA-256.
+    private const string TurkishStreamingBaseUrl = "https://huggingface.co/mihuai/turkish-stt-66m-v2/resolve/e93f4b6269d2b13329e0c031c9fdb6d1f2b29e7a/";
+    private static readonly (string File, string Sha256)[] TurkishStreamingFiles =
+    [
+        ("encoder.int8.onnx", "bb045300f990cd17216f21213069e40e494d9f997b39276efdc74df5a0c25ea5"),
+        ("decoder.int8.onnx", "9aabfabc289ce9ae738c1a0d77b7105d26678e75651bf9b696f52d6eb2e33a51"),
+        ("joiner.int8.onnx", "ce373faa5d418a66f853406282a247c352e03f00c4d24a8a60bc73e310066757"),
+        ("tokens.txt", "fc8914b269d37890a06052c7e63cb096e80edf66e63eb73d3409b05e13267f75"),
+        ("LICENSE", "551e083575847adf8be6217ead3f305b7433f0f4c0360c972d66294312659a0e")
+    ];
 
     private const string V2ArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8.tar.bz2";
     private const string V2ExpectedArchiveDir = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8";
@@ -35,8 +45,6 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private const string ExpectedArchiveDir = "sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8";
     private const string TurkishWhisperArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-base.tar.bz2";
     private const string TurkishWhisperExpectedArchiveDir = "sherpa-onnx-whisper-base";
-    private const string TurkishWhisperSmallArchiveUrl = "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.tar.bz2";
-    private const string TurkishWhisperSmallExpectedArchiveDir = "sherpa-onnx-whisper-small";
 
     private readonly record struct ModelSpec(
         ParakeetModelChoice Choice,
@@ -53,8 +61,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
             ParakeetModelChoice.EnglishV2, V2ArchiveUrl, V2ExpectedArchiveDir, ExpectedV2ArchiveSha256, 128, "Parakeet v2", "~460 MB"),
         ParakeetModelChoice.TurkishWhisper => new(
             ParakeetModelChoice.TurkishWhisper, TurkishWhisperArchiveUrl, TurkishWhisperExpectedArchiveDir, ExpectedTurkishWhisperArchiveSha256, 80, "Whisper TR", "~198 MB"),
-        ParakeetModelChoice.TurkishWhisperSmall => new(
-            ParakeetModelChoice.TurkishWhisperSmall, TurkishWhisperSmallArchiveUrl, TurkishWhisperSmallExpectedArchiveDir, ExpectedTurkishWhisperSmallArchiveSha256, 80, "Whisper TR small", "~610 MB"),
+        ParakeetModelChoice.TurkishStreaming => new(
+            ParakeetModelChoice.TurkishStreaming, TurkishStreamingBaseUrl, string.Empty, string.Empty, 80, "mihu TR", "~68 MB"),
         _ => new(
             ParakeetModelChoice.MultilingualV3, ArchiveUrl, ExpectedArchiveDir, ExpectedArchiveSha256, 128, "Parakeet v3", "~640 MB")
     };
@@ -66,14 +74,15 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private const int TrailingSilenceSamples = 1_600;
     private const int MaxSamples = 240_000;
 
-    private static readonly TimeSpan TarListTimeout = TimeSpan.FromMinutes(10); // bzip2 must be fully decoded just to list; whisper-small is ~600 MB
+    private static readonly TimeSpan TarListTimeout = TimeSpan.FromMinutes(10); // bzip2 must be fully decoded just to list; Parakeet v3 is ~640 MB
     private static readonly TimeSpan TarExtractTimeout = TimeSpan.FromMinutes(10);
 
     private static readonly HashSet<string> AllowedDownloadHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "github.com",
         "objects.githubusercontent.com",
-        "release-assets.githubusercontent.com"
+        "release-assets.githubusercontent.com",
+        "huggingface.co"
     };
 
     private static string[] RequiredFilesFor(ParakeetModelChoice choice) => BensonPaths.RequiredFilesFor(choice);
@@ -86,8 +95,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private ParakeetModelChoice _activeChoice = ParakeetModelChoice.EnglishV2;
     private ParakeetModelChoice? _loadedChoice;
     private ParakeetModelChoice? _activeLoadChoice;
-    private OfflineRecognizer? _recognizer;
-    private Task<OfflineRecognizer?>? _activeLoadTask;
+    private LocalSpeechDecoder? _recognizer;
+    private Task<LocalSpeechDecoder?>? _activeLoadTask;
     private ulong _loadGeneration;
     private int _activeTranscriptions;
     private bool _pendingUnload;
@@ -108,7 +117,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
     public void SetActiveModelChoice(ParakeetModelChoice choice)
     {
-        OfflineRecognizer? toDispose = null;
+        LocalSpeechDecoder? toDispose = null;
         lock (_stateLock)
         {
             if (_disposed || _activeChoice == choice) return;
@@ -203,6 +212,9 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 status?.Report($"{spec.ShortName} already installed.");
                 return true;
             }
+
+            if (spec.Choice == ParakeetModelChoice.TurkishStreaming)
+                return await DownloadTurkishStreamingAsync(spec, stagingDir, status, ct).ConfigureAwait(false);
 
             string tarExe = ResolveSystemTar();
             if (string.IsNullOrEmpty(tarExe) || !File.Exists(tarExe))
@@ -441,6 +453,59 @@ public sealed class SherpaParakeetStt : IParakeetStt
         }
     }
 
+    /// <summary>Fetches every file into staging, checks each hash, then moves the folder into place in one step.</summary>
+    private async Task<bool> DownloadTurkishStreamingAsync(ModelSpec spec, string stagingDir, IProgress<string>? status, CancellationToken ct)
+    {
+        Directory.CreateDirectory(stagingDir);
+        using var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        using var http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(20) };
+        byte[] buffer = new byte[131_072];
+        long total = 0;
+        long lastReportTick = 0;
+        foreach (var (file, sha256) in TurkishStreamingFiles)
+        {
+            using var resp = await GetWithAllowlistedRedirectsAsync(http, spec.Url + file, ct).ConfigureAwait(false);
+            resp.EnsureSuccessStatusCode();
+            using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using (var src = await resp.Content.ReadAsStreamAsync(ct).ConfigureAwait(false))
+            await using (var dst = new FileStream(Path.Combine(stagingDir, file), FileMode.CreateNew, FileAccess.Write, FileShare.None, 131_072, useAsync: true))
+            {
+                int read;
+                while ((read = await src.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+                {
+                    total += read;
+                    if (total > MaxArchiveBytes)
+                    {
+                        status?.Report($"{spec.ShortName} download exceeded the 1.5 GB size limit.");
+                        return false;
+                    }
+                    hasher.AppendData(buffer, 0, read);
+                    await dst.WriteAsync(buffer.AsMemory(0, read), ct).ConfigureAwait(false);
+                    if (Environment.TickCount64 - lastReportTick >= 350)
+                    {
+                        lastReportTick = Environment.TickCount64;
+                        status?.Report(string.Format(CultureInfo.InvariantCulture, "Downloading {0}... {1:F0} MB ({2})", spec.ShortName, total / 1048576.0, spec.SizeLabel));
+                    }
+                }
+            }
+            string actual = Convert.ToHexString(hasher.GetHashAndReset());
+            if (!string.Equals(actual, sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                status?.Report($"{spec.ShortName} SHA-256 mismatch: {file}");
+                return false;
+            }
+        }
+
+        string targetDir = BensonPaths.ParakeetModelDirectoryFor(spec.Choice);
+        // Only reached when the installed copy is missing or incomplete.
+        if (Directory.Exists(targetDir)) Directory.Delete(targetDir, recursive: true);
+        Directory.Move(stagingDir, targetDir);
+        bool ok = CheckModelsExistOnDisk(spec.Choice);
+        lock (_stateLock) _downloadedCache[spec.Choice] = ok;
+        status?.Report(ok ? $"{spec.ShortName} ready." : $"{spec.ShortName} files failed verification.");
+        return ok;
+    }
+
     private readonly record struct ProcessRunResult(
         bool Started,
         int ExitCode,
@@ -454,7 +519,8 @@ public sealed class SherpaParakeetStt : IParakeetStt
         string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
         string.IsNullOrEmpty(uri.UserInfo) &&
         uri.IsDefaultPort &&
-        AllowedDownloadHosts.Contains(uri.Host);
+        // Hugging Face serves large files from regional hosts such as us.aws.cdn.hf.co.
+        (AllowedDownloadHosts.Contains(uri.Host) || uri.Host.EndsWith(".cdn.hf.co", StringComparison.OrdinalIgnoreCase));
 
     private static async Task<HttpResponseMessage> GetWithAllowlistedRedirectsAsync(
         HttpClient http,
@@ -732,7 +798,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
     public Task UnloadFromMemoryAsync()
     {
-        OfflineRecognizer? toDispose = null;
+        LocalSpeechDecoder? toDispose = null;
         lock (_stateLock)
         {
             _loadGeneration++;
@@ -798,10 +864,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
             string raw = await Task.Run(() =>
             {
                 ct.ThrowIfCancellationRequested();
-                using var stream = recognizer.CreateStream();
-                stream.AcceptWaveform(16000, prepared);
-                recognizer.Decode(stream);
-                return stream.Result.Text ?? string.Empty;
+                return recognizer.Decode(prepared);
             }, ct).ConfigureAwait(false);
 
             if (!string.IsNullOrWhiteSpace(raw))
@@ -825,7 +888,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
         }
     }
 
-    private async Task<OfflineRecognizer?> AcquireForTranscriptionAsync(CancellationToken ct)
+    private async Task<LocalSpeechDecoder?> AcquireForTranscriptionAsync(CancellationToken ct)
     {
         while (true)
         {
@@ -847,7 +910,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
     private void ReleaseAfterTranscription()
     {
-        OfflineRecognizer? toDispose = null;
+        LocalSpeechDecoder? toDispose = null;
         lock (_stateLock)
         {
             _activeTranscriptions = Math.Max(0, _activeTranscriptions - 1);
@@ -865,10 +928,10 @@ public sealed class SherpaParakeetStt : IParakeetStt
         }
     }
 
-    private async Task<OfflineRecognizer?> EnsureLoadedAsync(CancellationToken ct)
+    private async Task<LocalSpeechDecoder?> EnsureLoadedAsync(CancellationToken ct)
     {
-        OfflineRecognizer? toDispose = null;
-        Task<OfflineRecognizer?>? loadTask = null;
+        LocalSpeechDecoder? toDispose = null;
+        Task<LocalSpeechDecoder?>? loadTask = null;
         while (loadTask is null)
         {
             lock (_stateLock)
@@ -924,15 +987,15 @@ public sealed class SherpaParakeetStt : IParakeetStt
         }
     }
 
-    private OfflineRecognizer? CreateRecognizer(ulong expectedGeneration, ModelSpec spec)
+    private LocalSpeechDecoder? CreateRecognizer(ulong expectedGeneration, ModelSpec spec)
     {
-        OfflineRecognizer? created = null;
+        LocalSpeechDecoder? created = null;
         try
         {
             bool whisperEnabledAndInstalled = IsLocalTurkishWhisperEnabledAndInstalled();
             string dir = BensonPaths.ParakeetModelDirectoryFor(spec.Choice);
             // A Whisper folder holds no transducer files, so it can never serve as the Parakeet fallback.
-            bool parakeetInstalled = !spec.Choice.IsTurkishWhisper() && CheckModelsExistOnDisk(spec.Choice);
+            bool parakeetInstalled = spec.Choice != ParakeetModelChoice.TurkishWhisper && CheckModelsExistOnDisk(spec.Choice);
             if (!whisperEnabledAndInstalled && !parakeetInstalled)
             {
                 lock (_stateLock)
@@ -947,7 +1010,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 return null;
             }
 
-            if (whisperEnabledAndInstalled && TryResolveLocalTurkishWhisper(spec.Choice, out var wEncoder, out var wDecoder, out var wTokens))
+            if (whisperEnabledAndInstalled && TryResolveLocalTurkishWhisper(out var wEncoder, out var wDecoder, out var wTokens))
             {
                 try
                 {
@@ -963,7 +1026,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
                     wCfg.ModelConfig.Provider = "cpu";
                     wCfg.ModelConfig.Debug = 0;
                     wCfg.DecodingMethod = "greedy_search";
-                    created = new OfflineRecognizer(wCfg);
+                    created = new OfflineSpeechDecoder(wCfg);
                     _log?.Invoke($"Local Turkish Whisper loaded from {Path.GetDirectoryName(wEncoder)}");
                 }
                 catch (Exception ex)
@@ -986,6 +1049,12 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 }
             }
 
+            if (created is null && spec.Choice == ParakeetModelChoice.TurkishStreaming)
+            {
+                created = StreamingSpeechDecoder.ForTurkish(dir);
+                _log?.Invoke($"Local Turkish speech model loaded from {dir}");
+            }
+
             if (created is null)
             {
                 var cfg = new OfflineRecognizerConfig();
@@ -1001,10 +1070,10 @@ public sealed class SherpaParakeetStt : IParakeetStt
                 cfg.ModelConfig.Provider = "cpu";
                 cfg.ModelConfig.Debug = 0;
                 cfg.DecodingMethod = "greedy_search";
-                created = new OfflineRecognizer(cfg);
+                created = new OfflineSpeechDecoder(cfg);
             }
             bool keep;
-            OfflineRecognizer? displaced = null;
+            LocalSpeechDecoder? displaced = null;
             lock (_stateLock)
             {
                 keep = !_disposed && _loadGeneration == expectedGeneration && _activeChoice == spec.Choice;
@@ -1066,29 +1135,30 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private static float[] PrepareAudioForParakeet(short[] pcm16k) =>
         SttAudioHelpers.PrepareParakeetAudio(pcm16k, MinPaddedSamples, TrailingSilenceSamples, MaxSamples);
 
-    // A Whisper choice uses its own folder; Parakeet choices with Turkish speech keep using the base model.
-    private static string TurkishWhisperDirectoryFor(ParakeetModelChoice choice) =>
-        BensonPaths.ParakeetModelDirectoryFor(choice.IsTurkishWhisper() ? choice : ParakeetModelChoice.TurkishWhisper);
+    private static string LocalTurkishWhisperDirectory =>
+        BensonPaths.ParakeetModelDirectoryFor(ParakeetModelChoice.TurkishWhisper);
 
     private bool IsLocalTurkishWhisperEnabledAndInstalled()
     {
         var choice = ActiveModelChoice;
-        if (choice.IsTurkishWhisper())
-            return TryResolveLocalTurkishWhisper(choice, out _, out _, out _);
+        if (choice == ParakeetModelChoice.TurkishStreaming)
+            return false;
+        if (choice == ParakeetModelChoice.TurkishWhisper)
+            return TryResolveLocalTurkishWhisper(out _, out _, out _);
         string lang = CloudSttClient.NormalizeLanguageTag(_preferredLanguage?.Invoke());
         if (string.Equals(lang, "en", StringComparison.Ordinal))
             return false;
-        return TryResolveLocalTurkishWhisper(choice, out _, out _, out _);
+        return TryResolveLocalTurkishWhisper(out _, out _, out _);
     }
 
-    private static bool TryResolveLocalTurkishWhisper(ParakeetModelChoice choice, out string encoder, out string decoder, out string tokens)
+    private static bool TryResolveLocalTurkishWhisper(out string encoder, out string decoder, out string tokens)
     {
         encoder = string.Empty;
         decoder = string.Empty;
         tokens = string.Empty;
         try
         {
-            string root = TurkishWhisperDirectoryFor(choice);
+            string root = LocalTurkishWhisperDirectory;
             if (!Directory.Exists(root)) return false;
 
             // Check root directly, or a single extracted archive subdirectory inside whisper-tr/.
@@ -1149,7 +1219,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
     public void Dispose()
     {
-        OfflineRecognizer? toDispose = null;
+        LocalSpeechDecoder? toDispose = null;
         lock (_stateLock)
         {
             if (_disposed) return;

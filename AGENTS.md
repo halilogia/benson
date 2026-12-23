@@ -21,7 +21,7 @@ These rules apply to agents and contributors working in this fork (`halilogia/be
 - **Run history:** every command goes through `AppState.RecordRun`. `runs.csv` must never contain command text.
 
 ## 3. Local Offline Turkish Whisper (`Sherpa-ONNX`)
-- `TurkishWhisper` (base) and `TurkishWhisperSmall` each use their own folder (`whisper-tr`, `whisper-tr-small`); use `IsTurkishWhisper()` when a rule covers both.
+- `TurkishStreaming` (mihu `turkish-stt-66m-v2`) is the default Turkish model. It is a streaming transducer: decode it through `StreamingSpeechDecoder`, never `OfflineRecognizer`. Its license requires the visible "Powered by mihu" credit; never commit or redistribute the weights.
 - Keep `ParakeetModelChoice.TurkishWhisper` isolated from `EnglishV2`/`MultilingualV3` install checks.
 - Pin the exact official SHA-256 checksum for any archive added to `SherpaParakeetStt.cs`.
 - Match `encoder`, `decoder`, and `tokens` files by shared prefix (do not blindly pair unrelated files with `FirstOrDefault()`).
