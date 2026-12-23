@@ -52,6 +52,7 @@ public sealed class JarvisOrchestrator : IDisposable
     private readonly LearnedRoutes _routes;
     private const int AddressBarDepth = 12;
     private volatile bool _openedPageLoading;
+    private List<string> _runResults = [];
     private readonly LocalWatcherManager _watcher;
     private readonly GuideModeController _guide;
     private readonly IAccessibilityEngine _ax;
@@ -1338,6 +1339,15 @@ public sealed class JarvisOrchestrator : IDisposable
     private static string WithPlanAhead(string? note, int turn) =>
         string.IsNullOrEmpty(note) ? BatchExecutionPolicy.PlanAheadNote(turn) : $"{note}\n{BatchExecutionPolicy.PlanAheadNote(turn)}";
 
+    /// <summary>Everything this run has really seen or been told that may name a page address.</summary>
+    private List<string?> SeenAddressTexts(string command, AccessibilitySnapshot? page, IReadOnlyList<OcrTextTarget>? ocr)
+    {
+        List<string?> seen = [command, _memory.LoadPromptSnippet(), KnownRoute(command)?.Url, .. _runResults, .. GuessedAddressPolicy.PageTexts(page)];
+        if (ocr is not null) seen.AddRange(ocr.Select(o => o.Text));
+        lock (_lock) seen.AddRange(_searchResultUrls);
+        return seen;
+    }
+
     private LearnedRoute? KnownRoute(string command) => _state.LearnRoutes ? _routes.Find(command) : null;
 
     private List<string>? KnownAddressContext(string command) =>
@@ -1443,6 +1453,7 @@ public sealed class JarvisOrchestrator : IDisposable
         int unseenResultRetries = 0;
         string? lastOpenedUrl = null;
         _openedPageLoading = false;
+        _runResults = [];
         var executedOps = new List<string>();
         int? turnLimitOverride = TurnLimitOverride;
         int turnLimit = TurnBudgetPolicy.InitialLimit(turnLimitOverride);
@@ -2613,6 +2624,7 @@ public sealed class JarvisOrchestrator : IDisposable
             if (recentSignatures.Count > 10) recentSignatures.RemoveAt(0);
             consecutiveFailedTurns = anyFailed ? consecutiveFailedTurns + 1 : 0;
             previousResults = allResults;
+            _runResults = [.. _runResults, .. allResults];
 
             bool hasSteeringNow = HasPendingSteering();
             bool mustObserve = IsPausedByUser || hasSteeringNow || OrchestratorHelpers.ShouldForceObserveNext(
@@ -3582,6 +3594,12 @@ public sealed class JarvisOrchestrator : IDisposable
                     return new(false, "Blocked: invalid or non-HTTP(S) URL");
                 if (ContainsSecretRawOrUnescaped(url) || ContainsSecretRawOrUnescaped(normUri.AbsoluteUri))
                     return new(false, "Blocked: URL contains a detected secret");
+                bool guessed = GuessedAddressPolicy.IsGuess(normUri, SeenAddressTexts(userCommand, desktop, ocrTargets));
+                if (guessed)
+                {
+                    if (GuessedAddressPolicy.IsOnSite(desktop, normUri)) return new(false, GuessedAddressPolicy.StayNote);
+                    normUri = new Uri(normUri, "/");
+                }
                 lock (_lock) _sessionWebTainted = true;
                 var r = await _tools.OpenUrlAsync(normUri.AbsoluteUri, !bg, _state.EnableShellAndScripts, cdpPort, ct).ConfigureAwait(false);
                 if (r.Ok)
@@ -3589,7 +3607,9 @@ public sealed class JarvisOrchestrator : IDisposable
                     ClearPendingTypedText();
                     if (!r.ReusedTab) _journal.Record(ReversibleEntry.OpenedUrl(normUri.AbsoluteUri));
                 }
-                return new(r.Ok, r.Detail, ReusedTab: r.ReusedTab);
+                return guessed && r.Ok
+                    ? new(false, GuessedAddressPolicy.HomeNote, ReusedTab: r.ReusedTab)
+                    : new(r.Ok, r.Detail, ReusedTab: r.ReusedTab);
             }
             case "cdp_eval":
             {

@@ -47,7 +47,7 @@ public static class RunHistory
         string shot = image is { } size ? $"{size.Width:F0}x{size.Height:F0}" : "none";
         string steps = string.Join("; ", result.Plan.Actions.Select(StepLabel));
         return string.Create(CultureInfo.InvariantCulture,
-            $"Turn {turn} [{result.ModelUsed}, effort {effort}]: {result.LatencyMs} ms, tokens in {usage.InputTokens} cached {usage.CachedReadTokens} out {usage.OutputTokens}, ${usage.EstimatedUsd:F6}, image {shot}, done {result.Plan.Done}, steps: {(steps.Length > 0 ? steps : "none")}");
+            $"Turn {turn} [{result.ModelUsed}, effort {effort}]: {result.LatencyMs} ms, tokens in {usage.InputTokens} cached {usage.CachedReadTokens} out {usage.OutputTokens}, ${usage.EstimatedUsd:F6}, image {shot}, done {result.Plan.Done}, steps: {(steps.Length > 0 ? steps : "none")}{(string.IsNullOrWhiteSpace(result.Plan.Expect) ? "" : $", expect \"{result.Plan.Expect.ReplaceLineEndings(" ")}\"")}");
     }
 
     private static string StepLabel(ActionStep step)

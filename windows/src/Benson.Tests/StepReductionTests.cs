@@ -10,7 +10,7 @@ namespace Benson.Tests;
 [TestFixture]
 public sealed class StepReductionTests
 {
-    private const string OpenHome = "{\"op\":\"open_url\",\"url\":\"https://x.com/home\",\"expect\":\"Profil\"}";
+    private const string OpenHome = "{\"op\":\"open_url\",\"url\":\"https://x.com/\",\"expect\":\"Profil\"}";
 
     /// <summary>An editor window that becomes a slowly loading site, then a profile page once "Profil" is pressed.</summary>
     private sealed class FakeBrowser : HeadlessRunTests.StubAx, IAccessibilityEngine
@@ -18,6 +18,7 @@ public sealed class StepReductionTests
         private long _loadedAt = long.MaxValue;
         public List<string> Pressed { get; } = [];
         public int LastDepth { get; private set; }
+        public List<string> Opened { get; } = [];
         public void Open() => _loadedAt = Environment.TickCount64 + 400;
 
         public new RunningAppInfo GetFrontmostApp() => new(4242, "Google Chrome", "chrome");
@@ -48,6 +49,7 @@ public sealed class StepReductionTests
     {
         public new Task<(bool Ok, string Detail, bool ReusedTab)> OpenUrlAsync(string url, bool activateBrowser = true, bool allowTabReuse = true, int? cdpPort = null, CancellationToken ct = default)
         {
+            browser.Opened.Add(url);
             browser.Open();
             return Task.FromResult((true, "Opened", false));
         }
@@ -91,9 +93,39 @@ public sealed class StepReductionTests
     [Test, CancelAfter(60_000)]
     public async Task PressAfterOpen_WaitsForThePage_EvenWithoutExpect()
     {
-        var (report, browser, _, _) = await RunAsync(Plan("{\"op\":\"open_url\",\"url\":\"https://x.com/home\"},{\"op\":\"press\",\"target\":\"Profil\"}", true, "Profili düzenle"));
+        var (report, browser, _, _) = await RunAsync(Plan("{\"op\":\"open_url\",\"url\":\"https://x.com/\"},{\"op\":\"press\",\"target\":\"Profil\"}", true, "Profili düzenle"));
         Assert.That(report.Turns, Is.EqualTo(1), report.ToJson());
         Assert.That(browser.Pressed, Is.EqualTo(new[] { "Profil" }));
+    }
+
+    [Test, CancelAfter(60_000)]
+    public async Task InventedProfileAddress_OpensTheHomePage_AndTheRunGoesOn()
+    {
+        var (report, browser, _, body) = await RunAsync(
+            Plan("{\"op\":\"open_url\",\"url\":\"https://x.com/profile\"}", true, "Profil"),
+            Plan("{\"op\":\"wait_for\",\"target\":\"Profil\"},{\"op\":\"press\",\"target\":\"Profil\"}", true, "Profili düzenle"));
+        Assert.That(browser.Opened, Is.EqualTo(new[] { "https://x.com/" }));
+        Assert.That(browser.Pressed, Is.EqualTo(new[] { "Profil" }), report.ToJson());
+        Assert.That(report.Turns, Is.EqualTo(2));
+        Assert.That(body, Does.Contain("was a guess"));
+    }
+
+    [TestCase("https://x.com/profile", "Twitter profilimi aç", true)]
+    [TestCase("https://x.com/halilogia", "x.com/halilogia sayfasını aç", false)]
+    [TestCase("https://www.x.com/halilogia/", "known: https://x.com/halilogia.", false)]
+    [TestCase("https://x.com/halil", "x.com/halilogia sayfasını aç", true)]
+    [TestCase("https://x.com/", "Twitter aç", false)]
+    [TestCase("https://www.youtube.com/results?search_query=tarkan", "tarkan ara", false)]
+    [TestCase("http://localhost:3000/admin", "yerel siteyi aç", false)]
+    public void PageAddress_MustHaveBeenSeenSomewhere(string url, string seen, bool guess) =>
+        Assert.That(GuessedAddressPolicy.IsGuess(new Uri(url), [seen]), Is.EqualTo(guess));
+
+    [Test]
+    public void AddressBar_IsNoSourceForAnAddress()
+    {
+        var page = Page("x.com/profile");
+        Assert.That(GuessedAddressPolicy.IsGuess(new Uri("https://x.com/profile"), GuessedAddressPolicy.PageTexts(page)), Is.True);
+        Assert.That(GuessedAddressPolicy.IsOnSite(page, new Uri("https://x.com/profile")), Is.True);
     }
 
     [Test, CancelAfter(60_000)]
@@ -165,7 +197,7 @@ public sealed class StepReductionTests
         new(1, "Chrome", "chrome", title, null, [new(1, "field", "Adres ve arama çubuğu", address, 0, 0, 10, 10)], []);
 
     [TestCase("x.com/halilogia", "https://x.com/halilogia")]
-    [TestCase("x.com/home", null)]
+    [TestCase("x.com", null)]
     [TestCase("evil.example/halilogia", null)]
     [TestCase("x.com/halilogia?token=abc", null)]
     [TestCase("x.com/halilogia/status/2135482856918913175", null)]

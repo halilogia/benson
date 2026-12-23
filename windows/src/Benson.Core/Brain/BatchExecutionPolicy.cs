@@ -29,7 +29,7 @@ public static class BatchExecutionPolicy
     /// Repeated beside every command because small models follow an example next to the request far better than a system rule.
     /// </summary>
     public static string PlanAheadNote(int turn) => turn == 1
-        ? "PLAN AHEAD: answer with every step up to the end of the request, not only the next one. Example for \"open my account page on example.com\": actions = [open_url https://example.com with expect \"Account\", press target \"Account\"], done = true, expect = text only the account page shows. Use names in the language of the user's screen."
+        ? "PLAN AHEAD: answer with every step up to the end of the request, not only the next one. Example for \"open my account page on example.com\": actions = [open_url https://example.com with expect \"Account\", press target \"Account\"], done = true, expect = text only the account page shows. Use names in the language of the user's screen. Never invent the address of a page: open the site's home page and press the link."
         : "PLAN AHEAD: if these steps finish the request, set done = true with expect in this same answer. Never answer with only a wait.";
 
     public const string BlindPointNote =

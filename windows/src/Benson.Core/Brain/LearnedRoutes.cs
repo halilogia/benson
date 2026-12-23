@@ -54,8 +54,7 @@ public sealed partial class LearnedRoutes(string filePath)
             if (!Uri.TryCreate(full, UriKind.Absolute, out var uri) || !uri.Host.Contains('.')) continue;
 
             // The first address-like value is the address bar; anything else on the page is not trusted.
-            return IsPlainAddress(uri) && BrowserUrlHelpers.TabUrlMatchesHost(uri.AbsoluteUri, openedUrl) &&
-                   !string.Equals(uri.AbsoluteUri, openedUrl, StringComparison.OrdinalIgnoreCase)
+            return IsPlainAddress(uri) && BrowserUrlHelpers.TabUrlMatchesHost(uri.AbsoluteUri, openedUrl)
                 ? uri.AbsoluteUri
                 : null;
         }
