@@ -152,7 +152,10 @@ internal sealed class LinuxBensonApplication : IOverlayHost, IOwnWindowsProvider
 
         _capture = new PulseAudioCaptureService(_audioDevices, _state.AppendLog);
         _cues = new LinuxSoundCuePlayer(_state);
-        _parakeet = new SherpaParakeetStt(_state.AppendLog);
+        _parakeet = new SherpaParakeetStt(_state.AppendLog, () => _state.SttLanguage, () => _state.WakeWord);
+        var turkishListener = new TurkishLiveSpeechEngine(() => _state.WakeWord, _state.AppendLog);
+        _earlybird.SelectEngine = () => _state.ShouldListenInTurkish(turkishListener.IsInstalled) ? turkishListener : null;
+        _earlybird.EngineFailed += _state.AppendLog;
         _parakeet.SetActiveModelChoice(_state.ParakeetModelChoice);
         _silero = new SherpaSileroVad(_state.AppendLog);
         _watcher = new LocalWatcherManager(_state, _platform.Vision, _cues);
@@ -495,6 +498,10 @@ internal sealed class LinuxBensonApplication : IOverlayHost, IOwnWindowsProvider
                 _wakeStt.SyncSttMode();
                 SyncParakeetResidency();
                 break;
+            case nameof(AppState.WakeWord):
+                if (_state.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming)
+                    _ = ReloadTurkishModelAsync();
+                break;
             case nameof(AppState.ParakeetModelChoice):
                 _parakeetDownloadCts?.Cancel();
                 _parakeet.SetActiveModelChoice(_state.ParakeetModelChoice);
@@ -608,9 +615,17 @@ internal sealed class LinuxBensonApplication : IOverlayHost, IOwnWindowsProvider
         _platform.Vision.StartLiveBuffer(false, 0, _state.ExcludedAppNameSet());
     }
 
+    /// <summary>The Turkish model is loaded with the wake word, so a new word needs a fresh load.</summary>
+    private async Task ReloadTurkishModelAsync()
+    {
+        await _parakeet.UnloadFromMemoryAsync().ConfigureAwait(false);
+        _lastParakeetShouldLoad = false;
+        SyncParakeetResidency();
+    }
+
     private void SyncParakeetResidency()
     {
-        bool shouldLoad = _state.IsSessionAwake && _state.SttMode is STTProviderMode.Parakeet or STTProviderMode.Earlybird && _parakeet.IsModelDownloaded;
+        bool shouldLoad = (_state.IsSessionAwake || _state.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming) && _state.SttMode is STTProviderMode.Parakeet or STTProviderMode.Earlybird && _parakeet.IsModelDownloaded;
         if (shouldLoad == _lastParakeetShouldLoad) return;
         _lastParakeetShouldLoad = shouldLoad;
         if (shouldLoad) _ = _parakeet.WarmLoadIfInstalledAsync();

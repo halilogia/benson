@@ -107,7 +107,10 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _cues = new WindowsSoundCuePlayer(_state);
         _tts = new WindowsDarianTtsPlayer();
         _windowsSpeech = new WindowsSpeechFallbackEngine();
-        _parakeet = new SherpaParakeetStt(_state.AppendLog, () => _state.SttLanguage);
+        _parakeet = new SherpaParakeetStt(_state.AppendLog, () => _state.SttLanguage, () => _state.WakeWord);
+        var turkishListener = new TurkishLiveSpeechEngine(() => _state.WakeWord, _state.AppendLog);
+        _earlybird.SelectEngine = () => _state.ShouldListenInTurkish(turkishListener.IsInstalled) ? turkishListener : null;
+        _earlybird.EngineFailed += _state.AppendLog;
         _parakeet.SetActiveModelChoice(_state.ParakeetModelChoice);
         _silero = new SherpaSileroVad(_state.AppendLog);
 
@@ -362,7 +365,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
 
         bool needsProvider = !_state.HasUsablePrimaryProvider;
         bool needsVoicePack = AppState.NeedsVoicePack(
-            _state.SttMode,
+            _state.VoicePackMode(_state.SttMode),
             _state.IsParakeetInstalled,
             _state.IsSileroVadInstalled,
             _state.UseSileroVad);
@@ -425,6 +428,7 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         _wakeStt.SleepRequested += OnVoiceSleepRequested;
         _wakeStt.ConfirmationResolved += OnVoiceConfirmationResolved;
         _wakeStt.WakeDetected += OnWakeDetected;
+        _wakeStt.LiveTextHeard += text => _onboarding?.ShowHeardText(text);
         _wakeStt.SpeculativeTargetDetected += OnSpeculativeTargetDetected;
         _wakeStt.PerceptionWarmupRequested += OnPerceptionWarmupRequested;
         _wakeStt.SpeculativeDraftRequested += OnSpeculativeDraftRequested;
@@ -883,6 +887,11 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
                 SyncParakeetResidency();
                 break;
 
+            case nameof(AppState.WakeWord):
+                if (_state.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming)
+                    _ = ReloadTurkishModelAsync();
+                break;
+
             case nameof(AppState.ParakeetModelChoice):
             {
                 var oldCts = Interlocked.Exchange(ref _parakeetDownloadCts, null);
@@ -929,6 +938,14 @@ public sealed class BensonApplication : IOverlayHost, IDisposable
         {
             _state.AppendLog($"Live buffer error: {ex.Message}");
         }
+    }
+
+    /// <summary>The Turkish model is loaded with the wake word, so a new word needs a fresh load.</summary>
+    private async Task ReloadTurkishModelAsync()
+    {
+        await _parakeet.UnloadFromMemoryAsync().ConfigureAwait(false);
+        _lastParakeetShouldLoad = false;
+        SyncParakeetResidency();
     }
 
     private void SyncParakeetResidency()

@@ -222,6 +222,7 @@ public sealed class AppState : INotifyPropertyChanged
             _settings.OpenRouterModelId = OpenRouterCatalog.DefaultModel;
         _isWakeListeningEnabled = ListeningPersistencePolicy.ResolveInitialListeningEnabled(_settings);
         _isEarlybirdAvailable = earlybirdAvailable;
+        var savedMode = _settings.SttMode;
         if (!earlybirdAvailable && _settings.SttMode == STTProviderMode.Earlybird)
             _settings.SttMode = STTProviderMode.WindowsLocal;
         _parakeetModelChoice = ResolveDefaultParakeetChoice(
@@ -229,11 +230,32 @@ public sealed class AppState : INotifyPropertyChanged
             BensonPaths.IsParakeetModelInstalled(ParakeetModelChoice.EnglishV2),
             BensonPaths.IsParakeetModelInstalled(ParakeetModelChoice.MultilingualV3),
             System.Globalization.CultureInfo.CurrentUICulture.Name);
+        if (_parakeetModelChoice == ParakeetModelChoice.TurkishStreaming && savedMode == STTProviderMode.Earlybird)
+            _settings.SttMode = STTProviderMode.Parakeet; // the Earlybird mode is English
         _monthlyUsageStats = RollingUsageLedger.Aggregate(_settings.MonthlyUsageBuckets);
         RefreshSecretStatus();
     }
 
     public AppSettings SnapshotSettings() => _settings;
+
+    /// <summary>
+    /// The mode whose downloads are needed. Turkish listening needs its local model even when a cloud service writes the final text.
+    /// </summary>
+    public STTProviderMode VoicePackMode(STTProviderMode mode) =>
+        mode.IsCloud() && ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming ? STTProviderMode.Parakeet : mode;
+
+    /// <summary>
+    /// True when the live listener must be the Turkish model. Without it installed, older setups that only use
+    /// Whisper or a cloud service keep their previous trigger; the Turkish model's own mode never falls back to English.
+    /// </summary>
+    public bool ShouldListenInTurkish(bool turkishModelInstalled)
+    {
+        if (SttMode == STTProviderMode.WindowsLocal) return false;
+        if (ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming) return true;
+        return turkishModelInstalled &&
+            (ParakeetModelChoice == ParakeetModelChoice.TurkishWhisper ||
+             SttMode.IsCloud() && SttLanguage.Trim().StartsWith("tr", StringComparison.OrdinalIgnoreCase));
+    }
 
     // Runtime state
     private JarvisPhase _phase = JarvisPhase.Sleeping;
@@ -485,11 +507,11 @@ public sealed class AppState : INotifyPropertyChanged
         string? preferredLanguage)
     {
         if (saved is { } s && Enum.IsDefined(s)) return s;
-        if (hasV3Cached && !hasV2Cached) return ParakeetModelChoice.MultilingualV3;
-        if (hasV2Cached) return ParakeetModelChoice.EnglishV2;
         var lang = (preferredLanguage ?? string.Empty).Trim().ToLowerInvariant();
         if (lang.StartsWith("tr", StringComparison.Ordinal))
-            return ParakeetModelChoice.TurkishStreaming;
+            return ParakeetModelChoice.TurkishStreaming; // neither Parakeet version understands Turkish
+        if (hasV3Cached && !hasV2Cached) return ParakeetModelChoice.MultilingualV3;
+        if (hasV2Cached) return ParakeetModelChoice.EnglishV2;
         if (lang.Length > 0 && !lang.StartsWith("en", StringComparison.Ordinal))
             return ParakeetModelChoice.MultilingualV3;
         return ParakeetModelChoice.EnglishV2;
@@ -589,6 +611,8 @@ public sealed class AppState : INotifyPropertyChanged
             _settings.ParakeetModelChoice = value;
             Persist();
             OnPropertyChanged();
+            if (value == ParakeetModelChoice.TurkishStreaming && SttMode == STTProviderMode.Earlybird)
+                SttMode = STTProviderMode.Parakeet;
         }
     }
     public int ScreenshotHistoryTurns { get => _settings.ScreenshotHistoryTurns; set { var c = Math.Clamp(value, 1, 10); if (_settings.ScreenshotHistoryTurns != c) { _settings.ScreenshotHistoryTurns = c; Persist(); OnPropertyChanged(); } } }

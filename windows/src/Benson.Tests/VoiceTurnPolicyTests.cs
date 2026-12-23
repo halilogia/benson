@@ -660,7 +660,7 @@ public sealed class VoiceTurnPolicyTests
         Assert.That(VoiceTurnPolicy.IsTrivialOpenSessionNoise(text, "benson"), Is.False);
     }
 
-    private sealed class FakeAudioCaptureService : IAudioCaptureService
+    internal sealed class FakeAudioCaptureService : IAudioCaptureService
     {
         public event Action<float[], short[]>? AudioFrameCaptured16k;
         public void Raise(int samples)
@@ -668,6 +668,10 @@ public sealed class VoiceTurnPolicyTests
             for (int sent = 0; sent < samples; sent += 1_600)
                 AudioFrameCaptured16k?.Invoke(new float[1_600], new short[1_600]);
         }
+
+        public void Raise(float[] samples) =>
+            AudioFrameCaptured16k?.Invoke(samples, Array.ConvertAll(samples, s => (short)(s * 32767f)));
+
         public bool IsRunning { get; private set; }
         public bool IsVoiceProcessingEnabled { get; private set; }
         public string? SelectedDeviceId { get; private set; }
@@ -697,7 +701,7 @@ public sealed class VoiceTurnPolicyTests
         public void Dispose() => Stop();
     }
 
-    private sealed class FakeParakeetStt : IParakeetStt
+    internal sealed class FakeParakeetStt : IParakeetStt
     {
         public string? Transcript { get; init; }
         public int Calls { get; private set; }
@@ -715,7 +719,7 @@ public sealed class VoiceTurnPolicyTests
         public void Dispose() { }
     }
 
-    private sealed class FakeSileroVad : ISileroVad
+    internal sealed class FakeSileroVad : ISileroVad
     {
         public bool IsModelCachedOnDisk => false;
         public bool IsReadyForAudioTap => false;
@@ -728,7 +732,7 @@ public sealed class VoiceTurnPolicyTests
         public void Dispose() { }
     }
 
-    private sealed class FakeWindowsSpeechEngine : IWindowsSpeechEngine
+    internal sealed class FakeWindowsSpeechEngine : IWindowsSpeechEngine
     {
         public event Action<string, bool>? TranscriptReceived { add { } remove { } }
         public bool IsActive { get; private set; }
@@ -740,7 +744,7 @@ public sealed class VoiceTurnPolicyTests
         public void Dispose() => Stop();
     }
 
-    private sealed class FakeSoundCuePlayer : ISoundCuePlayer
+    internal sealed class FakeSoundCuePlayer : ISoundCuePlayer
     {
         public void Play(SoundCue cue) { }
         public void Dispose() { }

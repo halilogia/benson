@@ -758,12 +758,15 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
             _sttEarlybirdItem.Content = _appState.IsParakeetInstalled
                 ? "Earlybird + Parakeet ($0)"
                 : "Earlybird (Fast, $0)";
+            // The Earlybird mode is English, so it is not offered with the Turkish model.
+            bool turkish = pkChoice == ParakeetModelChoice.TurkishStreaming;
+            _sttEarlybirdItem.Visibility = turkish ? Wpf.Visibility.Collapsed : Wpf.Visibility.Visible;
             _sttParakeetItem.Content = $"{pkName} ($0, Best Offline)";
             SelectComboByTag(_sttModeCombo, sttMode);
             foreach (var (choice, btn) in _parakeetModelButtons)
                 ApplySegmentStyle(btn, choice == pkChoice);
 
-            bool showParakeetPanel = sttMode is STTProviderMode.Earlybird or STTProviderMode.Parakeet;
+            bool showParakeetPanel = _appState.VoicePackMode(sttMode) is STTProviderMode.Earlybird or STTProviderMode.Parakeet;
             _parakeetStatusPanel.Visibility = showParakeetPanel ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
             _openAISttNoteText.Visibility = sttMode == STTProviderMode.OpenAI ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
             _groqSttPanel.Visibility = sttMode == STTProviderMode.Groq ? Wpf.Visibility.Visible : Wpf.Visibility.Collapsed;
@@ -780,11 +783,16 @@ public sealed class SettingsWindow : Wpf.Window, IDisposable
                 }
                 else if (_appState.IsParakeetInstalled)
                 {
-                    string prefix = _appState.IsEarlybirdAvailable ? $"Earlybird + {pkName}" : pkName;
+                    string prefix = turkish ? "Canlı dinleme + komut: mihu TR ·" : _appState.IsEarlybirdAvailable ? $"Earlybird + {pkName}" : pkName;
                     _localVoiceStatusText.Text = _appState.IsParakeetLoadedInRam
                         ? $"{prefix} Loaded ($0 offline)"
                         : $"{prefix} Ready ($0 offline)";
                     _localVoiceStatusText.Foreground = WpfHelpers.AccentGreenBrush;
+                }
+                else if (turkish)
+                {
+                    _localVoiceStatusText.Text = $"Türkçe model indirilmedi ({pkSize}, $0). İndirilene kadar sesli komut kapalı.";
+                    _localVoiceStatusText.Foreground = WpfHelpers.AccentAmberBrush;
                 }
                 else if (!_appState.IsEarlybirdAvailable)
                 {

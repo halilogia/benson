@@ -315,7 +315,9 @@ internal sealed class SettingsWindow : Window
     {
         string note = _state.ParakeetStatusNote;
         if (!string.IsNullOrWhiteSpace(note)) return note;
-        return _state.IsParakeetInstalled ? $"{_state.ParakeetModelChoice.ShortName()} installed." : "Voice pack not downloaded. Earlybird works without it.";
+        return _state.IsParakeetInstalled ? $"{_state.ParakeetModelChoice.ShortName()} installed." : _state.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming
+                ? "Türkçe model indirilmedi. İndirilene kadar sesli komut kapalı."
+                : "Voice pack not downloaded. Earlybird works without it.";
     }
 
     public void RefreshVoicePack() => Dispatcher.UIThread.Post(() => { if (_voicePackStatus is not null) _voicePackStatus.Text = VoicePackLine(); });

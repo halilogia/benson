@@ -589,6 +589,8 @@ public static class VoiceTurnPolicy
             core.RemoveAt(core.Count - 1);
         }
 
+        // "müziği durdur" is a command for the model; only "durdur" alone means Benson's own task.
+        if (core is ["durdur"] && lex.StopWords.Contains("dur")) return true;
         if (!lex.StopWords.Contains(core[^1])) return false;
 
         if (core.Count >= 2)

@@ -22,7 +22,8 @@ These rules apply to agents and contributors working in this fork (`halilogia/be
 
 ## 3. Local Offline Turkish Whisper (`Sherpa-ONNX`)
 - `TurkishStreaming` (mihu `turkish-stt-66m-v2`) is the default Turkish model. It is a streaming transducer: decode it through `StreamingSpeechDecoder`, never `OfflineRecognizer`. Its license requires the visible "Powered by mihu" credit; never commit or redistribute the weights.
-- Earlybird is English-only. With a local Turkish model its text must never decide a command (`LiveTextIsTriggerOnly` in `WakeAndSttController.cs`).
+- Earlybird is English-only and must not run with `TurkishStreaming`: live listening goes through `ILiveSpeechEngine` (`TurkishLiveSpeechEngine`). If the Turkish model is missing, voice stays off instead of falling back to English. With `TurkishWhisper`, live text still must never decide a command (`LiveTextIsTriggerOnly`).
+- Turkish control words (confirm, cancel, stop, sleep) live only in `TurkishSpeech.cs`. Keep that set small; commands do not belong there.
 - Keep `ParakeetModelChoice.TurkishWhisper` isolated from `EnglishV2`/`MultilingualV3` install checks.
 - Pin the exact official SHA-256 checksum for any archive added to `SherpaParakeetStt.cs`.
 - Match `encoder`, `decoder`, and `tokens` files by shared prefix (do not blindly pair unrelated files with `FirstOrDefault()`).

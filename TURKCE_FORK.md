@@ -42,10 +42,14 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
   - Akışlı transducer olduğu için `OnlineRecognizer` kullanır (`windows/src/Benson.Windows/Audio/LocalSpeechDecoder.cs`).
   - Lisans: mihu Community License. Yıllık geliri 500.000 doların altında olanlara ücretsiz, "Powered by mihu" ibaresi zorunlu, ticari kullanımda kayıt istenebilir. Model depoya konmaz, kullanıcı resmî kaynaktan indirir.
 - **Karşılaştırma (2026-12-23, 15 komut, gerçek kullanıcı sesi, kelime hatası):** whisper-base %67, whisper-small %41, `seda-v0.2-tiny` %27, `seda-v0.2` %20, **mihu %14**. whisper-small daha büyük, yavaş ve hatalı olduğu için eklenmedi.
-- **İngilizce ön dinleyici yalnız tetikleyicidir (`WakeAndSttController.cs`):** Earlybird Türkçe bilmez. Türkçe model kuruluysa Earlybird konuşmanın başını ve sonunu bulur, komut metnine yalnız Türkçe model karar verir. Önceden Türkçe sonuç kısa kaldığında "kırpılmış" sayılıp yerine İngilizce uydurma metin kullanılıyordu.
-  - Türkçe model bir şey duymazsa komut çalışmaz; İngilizce metne dönülmez.
-  - Türkçe (mihu) modeli komutlar arasında bellekte kalır, çünkü yüklenmesi birkaç saniye sürüyor.
-  - Bilinen eksik: onay sorusuna sesle "evet/hayır" demek ve canlı önizleme hâlâ İngilizce ön dinleyiciye bağlı.
+- **Türkçede İngilizce dinleyici hiç çalışmaz (`TurkishLiveSpeechEngine.cs`, `TurkishSpeech.cs`):** `Türkçe (mihu)` seçiliyken canlı dinlemeyi de mihu yapar. Uyandırma, canlı yazı, "dur/uyu" ve onay soruları Türkçe metinle çalışır; Earlybird belleğe yüklenmez.
+  - `EarlybirdLocalStt.SelectEngine` canlı motoru seçer. Çekirdek yalnız `ILiveSpeechEngine` arayüzünü bilir, sherpa kodu platform projesindedir ve Linux aynı dosyayı kullanır.
+  - Model indirilmemişse sesli komut kapalı kalır ve Ayarlar bunu Türkçe söyler; İngilizce dinleyiciye dönülmez. İndirme bitince dinleme kendiliğinden başlar.
+  - **Uyandırma sözcüğü** modele öğretilir (hotword, puan 4; 6 ve üstü gerçek komutları bozuyor). "Ben son" diye ayrılırsa birleştirilir, "ben son kez söylüyorum" gibi cümleler komut sayılmaz.
+  - **Onay:** yalnız "evet / onayla / onaylıyorum" kabul edilir, tek başına "tamam" edilmez. Cümle "evet ama..." diye sürerse onaylanmaz. Ret: "hayır / iptal / vazgeç / dur".
+  - Komut metnini konuşma bitince aynı model tüm sesi bir daha çözerek yazar. Bir şey duymazsa komut çalışmaz.
+  - **Kurulum sihirbazı:** Türkçe Windows'ta ses adımı Türkçedir, mihu'yu indirir ve son sayfada mikrofonun duyduğunu canlı gösterir.
+  - Bilinen eksik: `Türkçe (Whisper)` ya da bulut motoru seçiliyse ve mihu kurulu değilse konuşmanın başını hâlâ Earlybird bulur.
 - **İzolasyon ve hata toleransı:**
   - Parakeet indirme/kurulu kontrolü `whisper-tr` klasöründen ayrıdır.
   - `SttLanguage` açıkça `"en"` seçilirse Türkçe Whisper yerine Parakeet kullanılır.

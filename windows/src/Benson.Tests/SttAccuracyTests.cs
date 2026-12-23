@@ -185,7 +185,7 @@ public sealed class SttAccuracyTests
             var secrets = new InMemorySecretStore();
 
             var s1 = new AppState(secrets, earlybirdAvailable: true, settingsPath: settingsPath, eventsLogPath: logPath);
-            Assert.That(s1.SttMode, Is.EqualTo(STTProviderMode.Earlybird));
+            Assert.That(s1.SttMode, Is.EqualTo(s1.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming ? STTProviderMode.Parakeet : STTProviderMode.Earlybird));
             Assert.That(s1.HasGroqKey, Is.False);
 
             s1.SttMode = STTProviderMode.Groq;
@@ -202,7 +202,7 @@ public sealed class SttAccuracyTests
             Assert.That(s3.SttMode, Is.EqualTo(STTProviderMode.WindowsLocal));
 
             var freshNoEb = new AppState(secrets, earlybirdAvailable: false, settingsPath: freshPath, eventsLogPath: logPath);
-            Assert.That(freshNoEb.SttMode, Is.EqualTo(STTProviderMode.WindowsLocal));
+            Assert.That(freshNoEb.SttMode, Is.EqualTo(freshNoEb.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming ? STTProviderMode.Parakeet : STTProviderMode.WindowsLocal));
         }
         finally
         {

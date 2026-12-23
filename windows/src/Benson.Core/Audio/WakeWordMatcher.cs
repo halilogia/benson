@@ -47,7 +47,7 @@ public static class WakeWordMatcher
         "travis", "davis", "open", "close", "click", "scroll", "stop", "sleep", "pause",
         "play", "search", "please", "hello", "okay", "alright", "element", "elevator",
         "dinner", "owner", "cleaner", "folder", "window", "screen", "button", "message", "pension",
-        "email", "video", "channel", "google", "youtube", "safari", "chrome", "brave", "finder"
+        "email", "video", "channel", "google", "youtube", "safari", "chrome", "brave", "finder", "benzin", "benden", "bensiz"
     };
 
     private static readonly HashSet<string> NonAddressPrecedingWords = new(StringComparer.Ordinal)

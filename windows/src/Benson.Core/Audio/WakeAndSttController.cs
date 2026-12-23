@@ -17,6 +17,8 @@ public sealed class WakeAndSttController : IDisposable
     private const int PreRollSamplesOnset = 9_600;       // 600 ms at 16 kHz
     private const int EarlybirdPreRollSamples = 8_800;   // 550 ms at 16 kHz
     private const int EarlybirdTrailingSamples = 7_200;  // 450 ms at 16 kHz
+    private const int TurkishTrailingSamples = 20_800;   // 1.3 s: the Turkish model writes late, and a split wake word needs quiet
+    private const int TurkishConfirmDelayMs = 500;       // "evet" may continue as "evet ama..."
     private const int MaxGeminiAudioSamples = 160_000;   // 10 s at 16 kHz
     private const int MinSpeechClipSamples = 3_200;      // 200 ms at 16 kHz
     private const double EarlybirdIdleResetSeconds = 1.6;
@@ -63,6 +65,11 @@ public sealed class WakeAndSttController : IDisposable
     private bool _disposed;
     private bool _isRunning;
     private bool _usingEarlybird;
+    private bool _liveTextIsTurkish;
+    private string _liveListenerKey = string.Empty;
+    private readonly SemaphoreSlim _restartGate = new(1, 1);
+    private (VoiceLexicon.Resolved Source, VoiceLexicon.Resolved Turkish)? _turkishLexicon;
+    private CancellationTokenSource? _confirmTimerCts;
     private int _sessionGeneration;
     private ulong _earlybirdStreamGeneration;
     private EarlybirdUpdate? _latestEarlybirdUpdate;
@@ -136,6 +143,9 @@ public sealed class WakeAndSttController : IDisposable
     public event Action? EmergencyStopRequested;
     public event Action? SleepRequested;
     public event Action<bool>? ConfirmationResolved;
+
+    /// <summary>Everything the live listener writes, for the setup window's microphone check. Never logged.</summary>
+    public event Action<string>? LiveTextHeard;
     public event Action? WakeDetected;
     public event Action<SpeculativeTarget>? SpeculativeTargetDetected;
     public event Action<string>? PerceptionWarmupRequested;
@@ -171,6 +181,35 @@ public sealed class WakeAndSttController : IDisposable
         _windowsSpeech = windowsSpeech ?? throw new ArgumentNullException(nameof(windowsSpeech));
         _cues = cues ?? throw new ArgumentNullException(nameof(cues));
         _hasRunningTask = hasRunningTask ?? throw new ArgumentNullException(nameof(hasRunningTask));
+    }
+
+    /// <summary>Word lists for the language being spoken.</summary>
+    private VoiceLexicon.Resolved ActiveLexicon
+    {
+        get
+        {
+            var active = VoiceLexicon.Active;
+            if (!_liveTextIsTurkish && !LiveTextIsTriggerOnly()) return active;
+            if (_turkishLexicon is { } cached && ReferenceEquals(cached.Source, active)) return cached.Turkish;
+            var turkish = TurkishSpeech.WithTurkishWords(active);
+            _turkishLexicon = (active, turkish);
+            return turkish;
+        }
+    }
+
+    private int LiveTrailingSamples => _liveTextIsTurkish ? TurkishTrailingSamples : EarlybirdTrailingSamples;
+
+    /// <summary>
+    /// Wait before committing without a silence signal. Turkish text arrives after the speech ended, so the quiet that
+    /// already passed counts.
+    /// </summary>
+    private int FallbackSilenceMs(string command)
+    {
+        int waitMs = VoiceEndpointPolicy.FallbackSilenceMs(command, ActiveLexicon);
+        if (!_liveTextIsTurkish) return waitMs;
+        double quietMs;
+        lock (_audioLock) quietMs = _vad.HasSpeech ? (NowSeconds() - _vad.LastSpeechAtSeconds) * 1000.0 : 0.0;
+        return Math.Max(350, waitMs - (int)Math.Clamp(quietMs, 0.0, waitMs));
     }
 
     private static double NowSeconds() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
@@ -228,6 +267,13 @@ public sealed class WakeAndSttController : IDisposable
 
     private void OnAppStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(AppState.ParakeetModelChoice) or nameof(AppState.IsParakeetInstalled)
+            or nameof(AppState.SttMode) or nameof(AppState.SttLanguage) or nameof(AppState.WakeWord))
+        {
+            bool changed;
+            lock (_stateLock) changed = _isRunning && _liveListenerKey != LiveListenerKey();
+            if (changed) _ = RestartLiveListeningAsync();
+        }
         if (e.PropertyName is nameof(AppState.IsSessionAwake) or nameof(AppState.WakeWord))
         {
             SyncDormantWakeBias();
@@ -392,6 +438,8 @@ public sealed class WakeAndSttController : IDisposable
     private void SetUsingEarlybirdLocked(bool enabled)
     {
         _usingEarlybird = enabled;
+        _liveListenerKey = LiveListenerKey();
+        _liveTextIsTurkish = enabled && _earlybird.ReplacementEngine is not null;
         lock (_audioLock)
         {
             _usingEarlybirdGate = enabled;
@@ -419,7 +467,7 @@ public sealed class WakeAndSttController : IDisposable
             if (_disposed || _isRunning) return;
             _isRunning = true;
             startEarlybird = _appState.SttMode.UsesEarlybirdTriggerWhenAvailable() &&
-                             (_earlybird.IsLoadedInRam || EarlybirdLocalStt.IsAvailableOnDisk());
+                             _earlybird.CanStream;
             SetUsingEarlybirdLocked(startEarlybird);
             if (startEarlybird)
             {
@@ -467,19 +515,19 @@ public sealed class WakeAndSttController : IDisposable
                     var hybridNote = _appState.SttMode.IsCloud()
                         ? $" + {_appState.SttMode.ShortLabel()} cloud refine"
                         : (_parakeet.IsModelDownloaded ? " + Parakeet parallel refine" : string.Empty);
-                    _appState.AppendLog($"Speech engine: Earlybird-29M (-90ms stream{hybridNote})");
+                    _appState.AppendLog(_earlybird.ReplacementEngine is { } engine
+                        ? $"Speech engine: {engine.Name} (live Turkish, English listener off)"
+                        : $"Speech engine: Earlybird-29M (-90ms stream{hybridNote})");
                 }
                 else
                 {
                     lock (_stateLock) SetUsingEarlybirdLocked(false);
-                    _appState.AppendLog("Earlybird unavailable; falling back to Windows Speech");
-                    _windowsSpeech.Start();
+                    StartWithoutLiveModel();
                 }
             }
             else
             {
-                _windowsSpeech.Start();
-                _appState.AppendLog($"Wake listener active (\"{_appState.WakeWord}\", Windows Speech + local VAD)");
+                StartWithoutLiveModel();
             }
 
             _capture.Start();
@@ -575,7 +623,7 @@ public sealed class WakeAndSttController : IDisposable
         {
             if (!_isRunning) return;
             bool wantsEarlybird = _appState.SttMode.UsesEarlybirdTriggerWhenAvailable() &&
-                                  (_earlybird.IsLoadedInRam || EarlybirdLocalStt.IsAvailableOnDisk());
+                                  _earlybird.CanStream;
             if (wantsEarlybird && !_usingEarlybird)
             {
                 SetUsingEarlybirdLocked(true);
@@ -597,7 +645,7 @@ public sealed class WakeAndSttController : IDisposable
             if (!_earlybird.StartStream(ebGen, update => OnEarlybirdUpdate(update, ebGen)))
             {
                 lock (_stateLock) SetUsingEarlybirdLocked(false);
-                _windowsSpeech.Start();
+                StartWithoutLiveModel();
             }
             else
             {
@@ -608,7 +656,50 @@ public sealed class WakeAndSttController : IDisposable
         {
             _earlybird.StopAndSuppress();
             _ = _earlybird.UnloadFromMemoryAsync();
-            _windowsSpeech.Start();
+            StartWithoutLiveModel();
+        }
+    }
+
+    /// <summary>Windows Speech stands in for a missing English model. Turkish waits for its own model instead.</summary>
+    private void StartWithoutLiveModel()
+    {
+        if (_earlybird.ReplacementEngine is { } engine)
+        {
+            _appState.AppendLog($"Voice is off until {engine.Name} is downloaded (Settings → Voice). The English listener is not used for Turkish.");
+            return;
+        }
+        _windowsSpeech.Start();
+        _appState.AppendLog($"Wake listener active (\"{_appState.WakeWord}\", Windows Speech + local VAD)");
+    }
+
+    /// <summary>Changes when the running live model no longer matches the settings.</summary>
+    private string LiveListenerKey() =>
+        _earlybird.ReplacementEngine is { } engine ? $"{engine.Name}|{engine.IsInstalled}|{_appState.WakeWord}" : string.Empty;
+
+    /// <summary>Reopens the live listener after the model, its download state or the wake word changed.</summary>
+    public async Task RestartLiveListeningAsync()
+    {
+        await _restartGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            lock (_stateLock)
+            {
+                if (!_isRunning || _disposed) return;
+                SetUsingEarlybirdLocked(false);
+                _latestEarlybirdUpdate = null;
+                _earlybirdStreamGeneration++;
+            }
+            _windowsSpeech.Stop();
+            _earlybird.StopAndSuppress();
+            await _earlybird.UnloadFromMemoryAsync().ConfigureAwait(false);
+            SyncSttMode();
+            bool listening;
+            lock (_stateLock) listening = !_isRunning || _usingEarlybird;
+            if (!listening) StartWithoutLiveModel();
+        }
+        finally
+        {
+            _restartGate.Release();
         }
     }
 
@@ -846,6 +937,7 @@ public sealed class WakeAndSttController : IDisposable
         bool running;
         lock (_stateLock)
         {
+            CancelAndDispose(ref _confirmTimerCts);
             _confirmationArmedAt = NowSeconds() + ConfirmationArmDelaySeconds;
             running = _isRunning;
         }
@@ -950,7 +1042,7 @@ public sealed class WakeAndSttController : IDisposable
     public void ResetOpenSessionIdleTimer()
     {
         int idleSeconds = CurrentPowerPolicy().OpenSessionIdleSeconds(
-            VoiceLexicon.Active.Endpoint.OpenSessionIdleSeconds);
+            ActiveLexicon.Endpoint.OpenSessionIdleSeconds);
         if (idleSeconds <= 0) idleSeconds = (int)OpenSessionIdleSleepSeconds;
 
         CancellationToken token;
@@ -1219,12 +1311,12 @@ public sealed class WakeAndSttController : IDisposable
                     if (!_earlybirdGateOpen)
                     {
                         _earlybirdGateOpen = true;
-                        _earlybirdTrailingLeft = EarlybirdTrailingSamples;
+                        _earlybirdTrailingLeft = LiveTrailingSamples;
                         chunkStart = Math.Max(_lastEarlybirdFedCursor, totalWritten - count - EarlybirdPreRollSamples);
                     }
                     else
                     {
-                        _earlybirdTrailingLeft = EarlybirdTrailingSamples;
+                        _earlybirdTrailingLeft = LiveTrailingSamples;
                         chunkStart = Math.Max(_lastEarlybirdFedCursor, totalWritten - count);
                     }
                     if (totalWritten > chunkStart)
@@ -1252,7 +1344,7 @@ public sealed class WakeAndSttController : IDisposable
                             _lastEarlybirdFedCursor = totalWritten;
                         }
                         _earlybirdGateOpen = true;
-                        _earlybirdTrailingLeft = EarlybirdTrailingSamples;
+                        _earlybirdTrailingLeft = LiveTrailingSamples;
                     }
                     else if (_earlybirdGateOpen)
                     {
@@ -1349,7 +1441,9 @@ public sealed class WakeAndSttController : IDisposable
 
         if (!string.IsNullOrEmpty(update.Text))
         {
-            HandleTranscriptInternal(update.Text, isFinal: false);
+            LiveTextHeard?.Invoke(update.Text);
+            // ToLowerInvariant leaves "İ" as it is, so "İptal" would never match "iptal".
+            HandleTranscriptInternal(_liveTextIsTurkish ? update.Text.Replace('İ', 'i') : update.Text, isFinal: false);
         }
 
         if (update.Guess.Count > 0)
@@ -1406,7 +1500,7 @@ public sealed class WakeAndSttController : IDisposable
             {
                 _hasSentEndAudioFlush = false;
                 _lastCommandChangedAt = NowSeconds();
-                int waitMs = VoiceEndpointPolicy.FallbackSilenceMs(_latestCommandText);
+                int waitMs = FallbackSilenceMs(_latestCommandText);
                 ResetSilenceCommitTimerLocked(waitMs);
             }
         }
@@ -1450,7 +1544,7 @@ public sealed class WakeAndSttController : IDisposable
 
             double now = NowSeconds();
             int sinceTextMs = (int)((now - _lastCommandChangedAt) * 1000.0);
-            var lex = VoiceLexicon.Active;
+            var lex = ActiveLexicon;
             var endpointCfg = lex.Endpoint;
             var engineCfg = _usingEarlybird ? endpointCfg.Earlybird : endpointCfg.Apple;
             bool isTrailing = VoiceEndpointPolicy.HasTrailingContinuationWord(_latestCommandText, lex);
@@ -1491,6 +1585,8 @@ public sealed class WakeAndSttController : IDisposable
                     IsLiveDictating: _isLiveDictating,
                     IsPureLiveScroll: _isLiveScrollingPure && _liveScrolledStepCount > 0),
                 lex);
+
+            if (_liveTextIsTurkish) targetSilenceMs = Math.Max(targetSilenceMs, TurkishSpeech.MinEndpointSilenceMs);
 
             int minSinceTextMs = (_isLiveScrollingPure && _liveScrolledStepCount > 0) ? 80 : engineCfg.MinSinceTextMs;
             if (silenceMs >= targetSilenceMs && sinceTextMs >= minSinceTextMs && !_hasSentEndAudioFlush)
@@ -1545,7 +1641,7 @@ public sealed class WakeAndSttController : IDisposable
                 ? lower[_lastProcessedTranscriptLength..].Trim()
                 : string.Empty;
 
-            var lex = VoiceLexicon.Active;
+            var lex = ActiveLexicon;
 
             // 1. Highest priority: verbal confirmation gate (with 350 ms arming delay)
             if (_appState.Phase == JarvisPhase.Confirming)
@@ -1555,6 +1651,7 @@ public sealed class WakeAndSttController : IDisposable
                     _lastProcessedTranscriptLength = lower.Length;
                     return;
                 }
+                CancelAndDispose(ref _confirmTimerCts);
                 if (VoiceTurnPolicy.MatchesAnyPhrase(tailText, lex.DenyWords))
                 {
                     _lastProcessedTranscriptLength = _isRunning ? lower.Length : 0;
@@ -1568,6 +1665,10 @@ public sealed class WakeAndSttController : IDisposable
                     events.Add(() => ConfirmationResolved?.Invoke(true));
                     shouldResetSession = _isRunning;
                     goto Dispatch;
+                }
+                if (!ReferenceEquals(lex, VoiceLexicon.Active) && TurkishSpeech.IsConfirmation(tailText, wakeWord))
+                {
+                    ApproveIfNothingFollowsLocked();
                 }
                 return;
             }
@@ -1729,7 +1830,7 @@ public sealed class WakeAndSttController : IDisposable
 
                     if (contentChanged && !isFinal && !_capturedViaPushToTalk)
                     {
-                        ResetSilenceCommitTimerLocked(VoiceEndpointPolicy.FallbackSilenceMs(cmd, lex));
+                        ResetSilenceCommitTimerLocked(FallbackSilenceMs(cmd));
                     }
                 }
 
@@ -1940,17 +2041,17 @@ public sealed class WakeAndSttController : IDisposable
             else if (_latestCommandText.Length > 0 &&
                      _appState.Phase == JarvisPhase.Sleeping &&
                      !_hasRunningTask() &&
-                     !VoiceTurnPolicy.IsTrivialOpenSessionNoise(_latestCommandText, _appState.WakeWord) &&
-                     OpenMicAddressee.ShouldShowListeningOrb(_latestCommandText))
+                     !VoiceTurnPolicy.IsTrivialOpenSessionNoise(_latestCommandText, _appState.WakeWord, lexicon: ActiveLexicon) &&
+                     OpenMicAddressee.ShouldShowListeningOrb(_latestCommandText, lexicon: ActiveLexicon))
             {
                 events.Add(() => _appState.Phase = JarvisPhase.Listening);
             }
         }
 
-        var lex = VoiceLexicon.Active;
+        var lex = ActiveLexicon;
         int waitMs = _latestCommandText.Length == 0
             ? Math.Max(500, lex.Endpoint.EmptyWakeListenMs)
-            : VoiceEndpointPolicy.FallbackSilenceMs(_latestCommandText, lex);
+            : FallbackSilenceMs(_latestCommandText);
         ResetSilenceCommitTimerLocked(waitMs);
         return events;
     }
@@ -2005,6 +2106,31 @@ public sealed class WakeAndSttController : IDisposable
             }
             catch (OperationCanceledException) { }
         }, token);
+    }
+
+    private void ApproveIfNothingFollowsLocked()
+    {
+        var cts = new CancellationTokenSource();
+        _confirmTimerCts = cts;
+        var token = cts.Token;
+        double armedAt = _confirmationArmedAt;
+        _ = Task.Run(async () =>
+        {
+            try { await Task.Delay(TurkishConfirmDelayMs, token).ConfigureAwait(false); }
+            catch (OperationCanceledException) { return; }
+
+            bool running;
+            lock (_stateLock)
+            {
+                // A new question re-arms the gate: an answer to the previous one must not approve it.
+                if (token.IsCancellationRequested || _disposed || _appState.Phase != JarvisPhase.Confirming || _confirmationArmedAt != armedAt) return;
+                CancelAndDispose(ref _confirmTimerCts);
+                running = _isRunning;
+                _lastProcessedTranscriptLength = 0;
+            }
+            ConfirmationResolved?.Invoke(true);
+            if (running) BeginRecognitionSession();
+        }, CancellationToken.None);
     }
 
     private void CancelPendingBareWakeLocked()
@@ -2211,7 +2337,7 @@ public sealed class WakeAndSttController : IDisposable
         }
 
         var wakeWord = _appState.WakeWord;
-        if (!steering && !triggerOnly && VoiceTurnPolicy.IsDirectSleepCommand(cmd, wakeWord))
+        if (!steering && !triggerOnly && VoiceTurnPolicy.IsDirectSleepCommand(cmd, wakeWord, lexicon: ActiveLexicon))
         {
             lock (_stateLock)
             {
@@ -2231,7 +2357,7 @@ public sealed class WakeAndSttController : IDisposable
         if (steering)
         {
             if (usedEarlybird && isRunning) BeginRecognitionSession();
-            if (!triggerOnly && fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, allowShortAnswers: false))
+            if (!triggerOnly && fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, allowShortAnswers: false, lexicon: ActiveLexicon))
             {
                 if (!usedEarlybird && isRunning) BeginRecognitionSession();
                 return;
@@ -2260,7 +2386,7 @@ public sealed class WakeAndSttController : IDisposable
                     var finalNote = refined is { Text.Length: > 0 }
                         ? ChooseTranscript(cmd, refined.Value.Text).Text
                         : cmd;
-                    if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(finalNote, wakeWord, allowShortAnswers: false))
+                    if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(finalNote, wakeWord, allowShortAnswers: false, lexicon: ActiveLexicon))
                         return;
                     lock (_stateLock) _lastCommittedWavData = wavForDecision;
                     DeliverSteeringNote(finalNote, fromOpenSession);
@@ -2283,7 +2409,7 @@ public sealed class WakeAndSttController : IDisposable
                 : 0.0f;
             bool isTentativeOpenNoise = !triggerOnly && fromOpenSession &&
                                         !allowEarlybirdEmptyPtt &&
-                                        VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord);
+                                        VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, lexicon: ActiveLexicon);
             if (isTentativeOpenNoise && cachedMinConf >= 0.90f)
             {
                 if (isRunning) BeginRecognitionSession();
@@ -2380,14 +2506,14 @@ public sealed class WakeAndSttController : IDisposable
                         : 0.0f;
                     int confPct = (int)MathF.Round(minConf * 100.0f);
 
-                    if (!triggerOnly && fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(resolvedCmd, wakeWord))
+                    if (!triggerOnly && fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(resolvedCmd, wakeWord, lexicon: ActiveLexicon))
                     {
                         ClearCommittingIfCurrent(refineId);
                         ResetPhaseToSleepingIfIdle();
                         return;
                     }
 
-                    if (!triggerOnly && minConf >= 0.98f && VoiceTurnPolicy.IsDirectSleepCommand(resolvedCmd, wakeWord))
+                    if (!triggerOnly && minConf >= 0.98f && VoiceTurnPolicy.IsDirectSleepCommand(resolvedCmd, wakeWord, lexicon: ActiveLexicon))
                     {
                         ClearCommittingIfCurrent(refineId);
                         SleepRequested?.Invoke();
@@ -2427,7 +2553,7 @@ public sealed class WakeAndSttController : IDisposable
                     if (localCt.IsCancellationRequested || !IsActiveRefine(refineId)) return;
 
                     if (triggerOnly &&
-                        (refinedResult is null || fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(refinedResult.Value.Text, wakeWord)))
+                        (refinedResult is null || fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(refinedResult.Value.Text, wakeWord, lexicon: ActiveLexicon)))
                     {
                         _appState.AppendLog(refinedResult is null
                             ? $"STT ({_appState.ParakeetModelChoice.ShortName()}): no speech recognized"
@@ -2446,7 +2572,7 @@ public sealed class WakeAndSttController : IDisposable
                             ? $"STT (Earlybird {confPct}% -> {r.Label} {r.LatencyMs}ms): {chosenText}"
                             : $"STT (kept Earlybird {confPct}% - {r.Label} clipped '{r.Text}'): {chosenText}");
                         ClearCommittingIfCurrent(refineId);
-                        if (VoiceTurnPolicy.IsDirectSleepCommand(chosenText, wakeWord))
+                        if (VoiceTurnPolicy.IsDirectSleepCommand(chosenText, wakeWord, lexicon: ActiveLexicon))
                         {
                             SleepRequested?.Invoke();
                             return;
@@ -2465,7 +2591,7 @@ public sealed class WakeAndSttController : IDisposable
                     else
                     {
                         ClearCommittingIfCurrent(refineId);
-                        if (VoiceTurnPolicy.IsDirectSleepCommand(resolvedCmd, wakeWord))
+                        if (VoiceTurnPolicy.IsDirectSleepCommand(resolvedCmd, wakeWord, lexicon: ActiveLexicon))
                         {
                             SleepRequested?.Invoke();
                             return;
@@ -2504,7 +2630,7 @@ public sealed class WakeAndSttController : IDisposable
             return;
         }
 
-        if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord))
+        if (fromOpenSession && VoiceTurnPolicy.IsTrivialOpenSessionNoise(cmd, wakeWord, lexicon: ActiveLexicon))
         {
             ResetPhaseToSleepingIfIdle();
             if (isRunning) BeginRecognitionSession();
@@ -2797,6 +2923,11 @@ public sealed class WakeAndSttController : IDisposable
         {
             var raw = await _parakeet.TranscribePcm16Async(pcm16k, string.Empty, ct).ConfigureAwait(false);
             if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(raw)) return null;
+            if (LiveTextIsTriggerOnly())
+            {
+                if (capturedViaWakeWord && TurkishSpeech.OnlySoundsLikeWakeWord(raw, wakeWord)) return null;
+                raw = TurkishSpeech.JoinSplitWakeWord(raw, wakeWord);
+            }
             var cleaned = CleanRefinedTranscript(raw, wakeWord, capturedViaWakeWord);
             if (cleaned.Length == 0) return null;
             int ms = (int)((Stopwatch.GetTimestamp() - start) * 1000.0 / Stopwatch.Frequency);

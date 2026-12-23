@@ -2284,7 +2284,9 @@ public sealed class StatusPillWindow : Wpf.Window, IDisposable
 
         var voiceHint = new WpfControls.TextBlock
         {
-            Text = "Or say \"confirm\" or \"cancel\"",
+            Text = _appState.ShouldListenInTurkish(turkishModelInstalled: false)
+                ? "Sesle: \"evet\" ya da \"hayır\""
+                : "Or say \"confirm\" or \"cancel\"",
             FontFamily = WpfHelpers.UiFont,
             FontSize = 10,
             Foreground = WpfHelpers.HexBrush("#6EFFFFFF"),

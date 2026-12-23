@@ -91,6 +91,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private readonly SemaphoreSlim _downloadGate = new(1, 1);
     private readonly Action<string>? _log;
     private readonly Func<string>? _preferredLanguage;
+    private readonly Func<string>? _wakeWord;
 
     private ParakeetModelChoice _activeChoice = ParakeetModelChoice.EnglishV2;
     private ParakeetModelChoice? _loadedChoice;
@@ -104,10 +105,11 @@ public sealed class SherpaParakeetStt : IParakeetStt
     private string? _lastLoggedError;
     private bool _disposed;
 
-    public SherpaParakeetStt(Action<string>? log = null, Func<string>? preferredLanguage = null)
+    public SherpaParakeetStt(Action<string>? log = null, Func<string>? preferredLanguage = null, Func<string>? wakeWord = null)
     {
         _log = log;
         _preferredLanguage = preferredLanguage;
+        _wakeWord = wakeWord;
     }
 
     public ParakeetModelChoice ActiveModelChoice
@@ -1051,7 +1053,7 @@ public sealed class SherpaParakeetStt : IParakeetStt
 
             if (created is null && spec.Choice == ParakeetModelChoice.TurkishStreaming)
             {
-                created = StreamingSpeechDecoder.ForTurkish(dir);
+                created = StreamingSpeechDecoder.ForTurkish(dir, _wakeWord?.Invoke() ?? string.Empty);
                 _log?.Invoke($"Local Turkish speech model loaded from {dir}");
             }
 

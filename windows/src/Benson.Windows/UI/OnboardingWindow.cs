@@ -91,6 +91,7 @@ internal sealed class OnboardingWindow : Wpf.Window
     private WpfControls.Button? _voiceFallbackBtn;
     private WpfControls.Button? _voiceModeToggleBtn;
     private WpfControls.TextBlock? _micStatusText;
+    private WpfControls.TextBlock? _heardText;
     private readonly List<WpfControls.Button> _parakeetChoiceBtns = [];
 
     public OnboardingWindow(
@@ -272,6 +273,7 @@ internal sealed class OnboardingWindow : Wpf.Window
         _voiceFallbackBtn = null;
         _voiceModeToggleBtn = null;
         _micStatusText = null;
+        _heardText = null;
         _parakeetChoiceBtns.Clear();
     }
 
@@ -797,7 +799,8 @@ internal sealed class OnboardingWindow : Wpf.Window
 
         var stack = new WpfControls.StackPanel { Margin = new Wpf.Thickness(0, 12, 0, 0) };
         stack.Children.Add(MakeStepHeader(
-            "Voice & microphone",
+            IsTurkish ? "Ses ve mikrofon" : "Voice & microphone",
+            IsTurkish ? "Benson seni bu bilgisayarda çalışan Türkçe modelle dinler. Bir kez indirilir, ücretsizdir. Powered by mihu." :
             "Benson uses a one-time offline voice pack (Silero VAD + Parakeet, $0) for fast, accurate speech recognition."));
 
         var sileroRow = MakeModelRow(
@@ -808,11 +811,11 @@ internal sealed class OnboardingWindow : Wpf.Window
         sileroRow.Margin = new Wpf.Thickness(0, 14, 0, 0);
         stack.Children.Add(sileroRow);
 
-        if (RequiresParakeet())
+        if (NeedsLocalModel())
         {
             var pkChoice = _state.ParakeetModelChoice;
             var pkRow = MakeModelRow(
-                "Parakeet Voice Model",
+                IsTurkish ? "Türkçe konuşma modeli" : "Parakeet Voice Model",
                 $"{pkChoice.ShortName()} ({pkChoice.ApproxDownloadLabel()}, $0, one-time download)",
                 out _parakeetBadge,
                 out _parakeetDetail);
@@ -854,7 +857,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             pkSegWrap.Margin = new Wpf.Thickness(0, 8, 0, 0);
             stack.Children.Add(pkSegWrap);
         }
-        else if (!_useCloudStt)
+        if (!RequiresParakeet() && !_useCloudStt)
         {
             var winSpeechRow = MakeModelRow(
                 "Windows Speech",
@@ -866,7 +869,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             winSpeechRow.Margin = new Wpf.Thickness(0, 8, 0, 0);
             stack.Children.Add(winSpeechRow);
         }
-        else
+        else if (!RequiresParakeet())
         {
             var seg = new WpfControls.Grid();
             seg.ColumnDefinitions.Add(new WpfControls.ColumnDefinition { Width = new Wpf.GridLength(1, Wpf.GridUnitType.Star) });
@@ -928,7 +931,7 @@ internal sealed class OnboardingWindow : Wpf.Window
         _voiceModeToggleBtn = WpfHelpers.MakeModernButton(
             content: RequiresParakeet()
                 ? "Use cloud transcription instead (OpenAI / Groq)"
-                : "Use offline Parakeet voice pack instead ($0)",
+                : "Use the offline voice pack instead ($0)",
             onClick: () =>
             {
                 bool switchToCloud = RequiresParakeet();
@@ -1028,11 +1031,24 @@ internal sealed class OnboardingWindow : Wpf.Window
         return grid;
     }
 
+    private bool IsTurkish => _state.ParakeetModelChoice == ParakeetModelChoice.TurkishStreaming;
+
+    /// <summary>Turkish listening needs its model on this computer even when a cloud service writes the final text.</summary>
+    private bool NeedsLocalModel() => _state.VoicePackMode(EffectiveSttMode()).RequiresParakeet();
+
+    /// <summary>Shows what the microphone heard on the last page. Called from the listening thread.</summary>
+    public void ShowHeardText(string text) => Dispatcher.BeginInvoke(() =>
+    {
+        if (_heardText is null) return;
+        _heardText.Text = $"Duyduğum: {text}";
+        _heardText.Foreground = WpfHelpers.AccentGreenBrush;
+    });
+
     private STTProviderMode EffectiveSttMode()
     {
         if (!_voiceModeEditedByUser) return _state.SttMode;
         if (_useCloudStt) return _cloudStt;
-        return EarlybirdLocalStt.IsAvailableOnDisk() ? STTProviderMode.Earlybird : STTProviderMode.Parakeet;
+        return !IsTurkish && EarlybirdLocalStt.IsAvailableOnDisk() ? STTProviderMode.Earlybird : STTProviderMode.Parakeet;
     }
 
     private bool RequiresParakeet() => EffectiveSttMode().RequiresParakeet();
@@ -1049,7 +1065,7 @@ internal sealed class OnboardingWindow : Wpf.Window
 
     private bool AreRequiredModelsInstalled() =>
         !AppState.NeedsVoicePack(
-            EffectiveSttMode(),
+            _state.VoicePackMode(EffectiveSttMode()),
             _state.IsParakeetInstalled,
             _state.IsSileroVadInstalled,
             _state.UseSileroVad);
@@ -1057,7 +1073,7 @@ internal sealed class OnboardingWindow : Wpf.Window
     private void RefreshVoiceStepVisuals()
     {
         bool needsSilero = RequiresSilero();
-        bool needsParakeet = RequiresParakeet();
+        bool needsParakeet = NeedsLocalModel();
         bool busy = _isDownloading
             || (needsSilero && _state.IsSileroVadDownloading)
             || (needsParakeet && _state.IsParakeetDownloading);
@@ -1096,8 +1112,8 @@ internal sealed class OnboardingWindow : Wpf.Window
         if (_micStatusText is not null)
         {
             _micStatusText.Text = _state.Permissions.Microphone
-                ? "\u2713 Microphone ready (using default Windows input)"
-                : "Microphone access needed in Windows Privacy";
+                ? (IsTurkish ? "\u2713 Mikrofon hazır (Windows varsayılanı)" : "\u2713 Microphone ready (using default Windows input)")
+                : (IsTurkish ? "Windows gizlilik ayarından mikrofon izni ver" : "Microphone access needed in Windows Privacy");
             _micStatusText.Foreground = _state.Permissions.Microphone
                 ? WpfHelpers.TextSecondaryBrush
                 : WpfHelpers.AccentAmberBrush;
@@ -1119,10 +1135,12 @@ internal sealed class OnboardingWindow : Wpf.Window
         if (_voicePrimaryBtn is not null)
         {
             _voicePrimaryBtn.Content = ready
-                ? "Finish Setup"
+                ? (IsTurkish ? "Kurulumu bitir" : "Finish Setup")
                 : busy
-                    ? "Downloading Voice Pack\u2026"
-                    : (_downloadFailed ? "Retry Voice Pack Download" : "Download Voice Pack");
+                    ? (IsTurkish ? "Türkçe model indiriliyor\u2026" : "Downloading Voice Pack\u2026")
+                    : _downloadFailed
+                        ? (IsTurkish ? "Yeniden dene" : "Retry Voice Pack Download")
+                        : (IsTurkish ? "Türkçe modeli indir" : "Download Voice Pack");
             bool canClick = keyOk && !busy;
             _voicePrimaryBtn.IsEnabled = canClick;
             _voicePrimaryBtn.Background = canClick ? PrimaryBgBrush : MutedBgBrush;
@@ -1177,7 +1195,7 @@ internal sealed class OnboardingWindow : Wpf.Window
         {
             var tasks = new List<Task>(2);
             if (RequiresSilero() && !_state.IsSileroVadInstalled) tasks.Add(_onDownloadSileroVad());
-            if (RequiresParakeet() && !_state.IsParakeetInstalled) tasks.Add(_onDownloadParakeet());
+            if (NeedsLocalModel() && !_state.IsParakeetInstalled) tasks.Add(_onDownloadParakeet());
             if (tasks.Count > 0) await Task.WhenAll(tasks);
         }
         catch (Exception ex)
@@ -1201,7 +1219,7 @@ internal sealed class OnboardingWindow : Wpf.Window
             _downloadFailed = true;
             if (string.IsNullOrWhiteSpace(_downloadError))
             {
-                _downloadError = !string.IsNullOrWhiteSpace(_state.ParakeetStatusNote) && RequiresParakeet()
+                _downloadError = !string.IsNullOrWhiteSpace(_state.ParakeetStatusNote) && NeedsLocalModel()
                     ? _state.ParakeetStatusNote
                     : "Download did not finish. Check your connection and try again.";
             }
@@ -1252,7 +1270,7 @@ internal sealed class OnboardingWindow : Wpf.Window
         center.Children.Add(orb);
         center.Children.Add(new WpfControls.TextBlock
         {
-            Text = "You're all set",
+            Text = IsTurkish ? "Hazırsın" : "You're all set",
             FontFamily = WpfHelpers.DisplayFont,
             FontSize = 25,
             FontWeight = Wpf.FontWeights.SemiBold,
@@ -1260,22 +1278,42 @@ internal sealed class OnboardingWindow : Wpf.Window
         });
         center.Children.Add(new WpfControls.TextBlock
         {
-            Text = "Benson lives in your system tray.\nTry either of these anytime:",
+            Text = IsTurkish
+                ? "Benson sağ alttaki sistem tepsisinde çalışır.\nŞimdi mikrofonu dene:"
+                : "Benson lives in your system tray.\nTry either of these anytime:",
             FontSize = 13,
             Foreground = WpfHelpers.TextSecondaryBrush,
             TextAlignment = Wpf.TextAlignment.Center,
             LineHeight = 19,
             Margin = new Wpf.Thickness(0, 8, 0, 20)
         });
-        var tip1 = MakeTipCard("\"Benson, open YouTube\"", "Say it once, then keep talking naturally");
-        var tip2 = MakeTipCard(_state.CommandBarHotkey.DisplayName(), "Type silently from the command bar anytime");
+        var tip1 = IsTurkish
+            ? MakeTipCard("\"Benson, sesi kıs\"", "Bir kez seslen, sonra doğal konuşmaya devam et")
+            : MakeTipCard("\"Benson, open YouTube\"", "Say it once, then keep talking naturally");
+        var tip2 = MakeTipCard(_state.CommandBarHotkey.DisplayName(), IsTurkish ? "Konuşmadan yazmak için komut çubuğu" : "Type silently from the command bar anytime");
         tip2.Margin = new Wpf.Thickness(0, 10, 0, 0);
         center.Children.Add(tip1);
         center.Children.Add(tip2);
+        if (IsTurkish)
+        {
+            _heardText = new WpfControls.TextBlock
+            {
+                Text = _state.IsWakeListeningEnabled && _state.Permissions.Microphone
+                    ? "Konuş, duyduğum burada yazsın."
+                    : "Dinleme kapalı ya da mikrofon izni yok.",
+                FontSize = 12.5,
+                Foreground = WpfHelpers.TextSecondaryBrush,
+                TextAlignment = Wpf.TextAlignment.Center,
+                TextWrapping = Wpf.TextWrapping.Wrap,
+                MaxHeight = 36,
+                Margin = new Wpf.Thickness(0, 12, 0, 0)
+            };
+            center.Children.Add(_heardText);
+        }
         WpfControls.Grid.SetRow(center, 0);
         grid.Children.Add(center);
 
-        var doneBtn = MakePrimaryPill("Start Using Benson", Close, highlighted: true);
+        var doneBtn = MakePrimaryPill(IsTurkish ? "Başla" : "Start Using Benson", Close, highlighted: true);
         WpfControls.Grid.SetRow(doneBtn, 1);
         grid.Children.Add(doneBtn);
         return grid;

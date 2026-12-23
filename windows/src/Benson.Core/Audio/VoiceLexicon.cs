@@ -701,7 +701,7 @@ public sealed record VoiceLexicon
                 "travis", "davis", "open", "close", "click", "scroll", "stop", "sleep", "pause",
                 "play", "search", "please", "hello", "okay", "alright", "element", "elevator",
                 "dinner", "owner", "cleaner", "folder", "window", "screen", "button", "message", "pension",
-                "email", "video", "channel", "google", "youtube", "safari", "chrome", "brave", "finder"
+                "email", "video", "channel", "google", "youtube", "safari", "chrome", "brave", "finder", "benzin", "benden", "bensiz"
             ],
             VocativeGreetings = ["hey", "hi", "yo", "ok", "okay", "hello"],
             LeadInWords =

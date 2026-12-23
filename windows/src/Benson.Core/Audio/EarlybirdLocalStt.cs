@@ -22,6 +22,21 @@ public sealed class EarlybirdLocalStt : IDisposable
     /// </summary>
     public string? OverrideModelDirectory { get; set; }
 
+    /// <summary>
+    /// Returns the live model to use instead of the English Earlybird, or null for Earlybird. While it returns one,
+    /// Earlybird is neither loaded nor used, even when the other model is not installed yet.
+    /// </summary>
+    public Func<ILiveSpeechEngine?>? SelectEngine { get; set; }
+
+    public event Action<string>? EngineFailed;
+
+    public ILiveSpeechEngine? ReplacementEngine => SelectEngine?.Invoke();
+
+    /// <summary>True when the selected live model is on disk.</summary>
+    public bool CanStream => ReplacementEngine is { } engine
+        ? engine.IsInstalled
+        : IsLoadedInRam || IsAvailableOnDisk(OverrideModelDirectory);
+
     public static string? ResolveModelDirectory(string? overrideDir = null) =>
         EarlybirdModel.ResolveModelDirectory(overrideDir);
 
@@ -223,6 +238,7 @@ public sealed class EarlybirdLocalStt : IDisposable
     // Protected by _streamSync
     private EarlybirdModel? _model;
     private EarlybirdStream? _stream;
+    private ILiveSpeechStream? _replacement;
     private ulong _activeGeneration;
     private string? _dormantWakePhrase;
     private int[] _dormantWakeTokenIds = Array.Empty<int>();
@@ -297,6 +313,8 @@ public sealed class EarlybirdLocalStt : IDisposable
                 return false;
             }
 
+            if (ReplacementEngine is not null) return false; // opened by the listening loop
+
             try
             {
                 EnsureModelLoaded(overrideDir ?? OverrideModelDirectory);
@@ -320,15 +338,16 @@ public sealed class EarlybirdLocalStt : IDisposable
             return false;
         }
 
+        ILiveSpeechEngine? engine = ReplacementEngine;
         string? overrideDir = OverrideModelDirectory;
-        if (!IsAvailableOnDisk(overrideDir))
+        if (engine is null ? !IsAvailableOnDisk(overrideDir) : !engine.IsInstalled)
         {
             return false;
         }
 
         try
         {
-            EnsureModelLoaded(overrideDir);
+            if (engine is null) EnsureModelLoaded(overrideDir);
         }
         catch (Exception ex) when (ex is EarlybirdException or ObjectDisposedException or IOException or UnauthorizedAccessException)
         {
@@ -353,6 +372,7 @@ public sealed class EarlybirdLocalStt : IDisposable
             prevCts = _consumerCts;
             staleFinishes = TakePendingFinishes(sessionIdFilter: null);
             sessionId = Interlocked.Increment(ref _activeSessionId);
+            if (engine is not null) _loadGeneration = unchecked(_loadGeneration + 1); // an older unload must not close this one
 
             _streamGeneration = generation;
             _suppressedUpdateGeneration = null;
@@ -374,7 +394,7 @@ public sealed class EarlybirdLocalStt : IDisposable
 
             ChannelReader<EarlybirdStreamEvent> reader = channel.Reader;
             CancellationToken token = cts.Token;
-            _consumerTask = Task.Run(() => ConsumeLoopAsync(reader, sessionId, token), CancellationToken.None);
+            _consumerTask = Task.Run(() => ConsumeLoopAsync(reader, sessionId, engine, token), CancellationToken.None);
         }
 
         prevWriter?.TryComplete();
@@ -532,6 +552,7 @@ public sealed class EarlybirdLocalStt : IDisposable
                 _activeGeneration = unchecked(_activeGeneration + 1);
                 _stream = null;
                 _model = null;
+                CloseReplacementLocked();
                 _dormantWakeTokenIds = Array.Empty<int>();
                 _lastReportedText = string.Empty;
                 _lastReportedGuess = string.Empty;
@@ -552,6 +573,11 @@ public sealed class EarlybirdLocalStt : IDisposable
         if (pcm16k.Length == 0)
         {
             return Task.FromResult(string.Empty);
+        }
+
+        if (ReplacementEngine is not null)
+        {
+            return Task.FromResult(string.Empty); // English would only add noise here
         }
 
         return Task.Run(() =>
@@ -926,6 +952,7 @@ public sealed class EarlybirdLocalStt : IDisposable
         {
             _stream = null;
             _model = null;
+            CloseReplacementLocked();
             _dormantWakeTokenIds = Array.Empty<int>();
             _lastReportedText = string.Empty;
             _lastReportedGuess = string.Empty;
@@ -988,10 +1015,17 @@ public sealed class EarlybirdLocalStt : IDisposable
         }
     }
 
-    private async Task ConsumeLoopAsync(ChannelReader<EarlybirdStreamEvent> reader, long sessionId, CancellationToken ct)
+    private async Task ConsumeLoopAsync(ChannelReader<EarlybirdStreamEvent> reader, long sessionId, ILiveSpeechEngine? engine, CancellationToken ct)
     {
         try
         {
+            lock (_streamSync)
+            {
+                if (ct.IsCancellationRequested || Volatile.Read(ref _activeSessionId) != sessionId) return;
+                if (engine is null) CloseReplacementLocked();
+                else if (!TryOpenReplacementLocked(engine)) return;
+            }
+
             await foreach (EarlybirdStreamEvent ev in reader.ReadAllAsync(ct).ConfigureAwait(false))
             {
                 if (ct.IsCancellationRequested || Volatile.Read(ref _activeSessionId) != sessionId)
@@ -1015,7 +1049,30 @@ public sealed class EarlybirdLocalStt : IDisposable
                     {
                         case StreamEventKind.Samples:
                         {
-                            if (ev.Generation != _activeGeneration || _stream is null || ev.Samples is null)
+                            if (ev.Generation != _activeGeneration || ev.Samples is null)
+                            {
+                                break;
+                            }
+
+                            if (_replacement is not null)
+                            {
+                                if (ShouldAutoResetContext(_replacement.DurationSeconds, ev.IsCommandActive))
+                                {
+                                    _replacement.Reset();
+                                    _lastReportedText = string.Empty;
+                                }
+
+                                EarlybirdUpdate heard = _replacement.Feed(ev.Samples);
+                                if (!string.Equals(heard.Text, _lastReportedText, StringComparison.Ordinal))
+                                {
+                                    _lastReportedText = heard.Text;
+                                    updateToEmit = heard;
+                                    updateGen = ev.Generation;
+                                }
+                                break;
+                            }
+
+                            if (_stream is null)
                             {
                                 break;
                             }
@@ -1066,15 +1123,16 @@ public sealed class EarlybirdLocalStt : IDisposable
                         case StreamEventKind.Reset:
                             _activeGeneration = ev.Generation;
                             _stream?.Reset();
+                            _replacement?.Reset();
                             _lastReportedText = string.Empty;
                             _lastReportedGuess = string.Empty;
                             break;
 
                         case StreamEventKind.Finish:
                             finishReqId = ev.RequestId;
-                            if (ev.Generation == _activeGeneration && _stream is not null)
+                            if (ev.Generation == _activeGeneration)
                             {
-                                finishResult = _stream.Finish();
+                                finishResult = _replacement?.Finish() ?? _stream?.Finish();
                             }
 
                             break;
@@ -1111,6 +1169,30 @@ public sealed class EarlybirdLocalStt : IDisposable
         {
             CancelFinishes(TakePendingFinishes(sessionIdFilter: sessionId));
         }
+    }
+
+    private bool TryOpenReplacementLocked(ILiveSpeechEngine engine)
+    {
+        _model = null;
+        _stream = null;
+        try
+        {
+            _replacement ??= engine.Open();
+        }
+        catch (Exception ex)
+        {
+            Volatile.Write(ref _isLoadedInRam, false);
+            EngineFailed?.Invoke($"{engine.Name} could not start: {ex.Message}");
+            return false;
+        }
+        Volatile.Write(ref _isLoadedInRam, true);
+        return true;
+    }
+
+    private void CloseReplacementLocked()
+    {
+        _replacement?.Dispose();
+        _replacement = null;
     }
 
     private void ApplyDormantWakeBiasLocked(string? effective)
