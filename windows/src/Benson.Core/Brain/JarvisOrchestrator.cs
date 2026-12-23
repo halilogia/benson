@@ -578,7 +578,7 @@ public sealed class JarvisOrchestrator : IDisposable
                     trimmed, null, 1, _tools.DefaultBrowserName(), desktop, new SizeD(1920, 1080),
                     null, frame, cursor, [], [], 0, null, _state.EnableShellAndScripts,
                     _state.BackgroundModeEnabled, _state.EnablePrivacyShield, null, _memory.LoadPromptSnippet(),
-                    coordinateSpace: route.CoordSpace);
+                    coordinateSpace: route.CoordSpace, extraTrustedNote: SpeechNote());
                 List<ConversationMessage> msgs;
                 lock (_lock) msgs = [.. _sessionMessages.Select(m => m.Clone()), new ConversationMessage(ConversationRole.User, turnText, imageBase64: b64, imageWidth: (int?)frame?.EncodedSize.Width, imageHeight: (int?)frame?.EncodedSize.Height)];
                 var draftTier = frame is not null ? ModelTier.Vision : ModelTier.Fast;
@@ -1328,6 +1328,9 @@ public sealed class JarvisOrchestrator : IDisposable
         return (step, null);
     }
 
+    private string? SpeechNote() =>
+        _state.ShouldListenInTurkish(turkishModelInstalled: true) ? TurkishSpeech.MishearingNote : null;
+
     private async Task RunCommandPipelineAsync(Guid taskId, string command, bool fromOpenSession, byte[]? openWav, ActiveDraft? matchingDraft, bool skipTier0, bool shouldSettleScroll, RunTracker run, CancellationToken ct)
     {
         if (!skipTier0 && await TryLocalFastPathAsync(command, fromOpenSession, ct).ConfigureAwait(false))
@@ -1390,7 +1393,7 @@ public sealed class JarvisOrchestrator : IDisposable
         bool taskChangedSomething = false;
         bool taskRanInfoTool = false;
         string? lastUnsentSay = null;
-        string? extraTrustedNoteForNextTurn = null;
+        string? extraTrustedNoteForNextTurn = SpeechNote();
         var pendingCompletionCheck = CompletionCheckMode.None;
         int? turnLimitOverride = TurnLimitOverride;
         int turnLimit = TurnBudgetPolicy.InitialLimit(turnLimitOverride);

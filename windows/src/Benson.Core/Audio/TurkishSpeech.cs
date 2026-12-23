@@ -15,6 +15,17 @@ public static class TurkishSpeech
     /// <summary>The model hears about 0.6 s ahead before it writes, so shorter pauses say nothing about the text.</summary>
     public const int MinEndpointSilenceMs = 700;
 
+    /// <summary>
+    /// Sent beside the first command of a Turkish run. The model that reads the command corrects it, so no word list
+    /// and no extra request is needed.
+    /// </summary>
+    public const string MishearingNote =
+        "SPEECH NOTE: The command may come from Turkish speech recognition, which can add or drop a letter, split or join words, " +
+        "and spell foreign app and site names as they sound. Read it as the closest sensible request and use app names, visible text and " +
+        "earlier commands as clues. If the user says they meant something else, treat it as a correction of the previous command. " +
+        "Before sending, deleting or buying, if a name, number or message text looks misheard, ask one short question instead of guessing. " +
+        "Write `say` in Turkish.";
+
     private static readonly HashSet<string> ConfirmWords = new(StringComparer.Ordinal) { "evet", "onayla", "onayliyorum" };
     private static readonly HashSet<string> ConfirmCompanions = new(StringComparer.Ordinal) { "tamam", "olur", "tabii", "yap", "lutfen", "lütfen" };
 

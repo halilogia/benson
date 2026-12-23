@@ -48,6 +48,7 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
   - **Uyandırma sözcüğü** modele öğretilir (hotword, puan 4; 6 ve üstü gerçek komutları bozuyor). "Ben son" diye ayrılırsa birleştirilir, "ben son kez söylüyorum" gibi cümleler komut sayılmaz.
   - **Onay:** yalnız "evet / onayla / onaylıyorum" kabul edilir, tek başına "tamam" edilmez. Cümle "evet ama..." diye sürerse onaylanmaz. Ret: "hayır / iptal / vazgeç / dur".
   - Komut metnini konuşma bitince aynı model tüm sesi bir daha çözerek yazar. Bir şey duymazsa komut çalışmaz.
+  - **Yanlış duyulanı düzeltme:** ayrı bir düzeltici yoktur. Türkçe dinlerken ilk adımda komutun yanına kısa bir not gider (`TurkishSpeech.MishearingNote`); komutu okuyan model en yakın anlamlı isteği seçer, gönderme/silme/satın almada emin değilse sorar. Yerel hızlı komutlar bu adımdan geçmez.
   - **Kurulum sihirbazı:** Türkçe Windows'ta ses adımı Türkçedir, mihu'yu indirir ve son sayfada mikrofonun duyduğunu canlı gösterir.
   - Bilinen eksik: `Türkçe (Whisper)` ya da bulut motoru seçiliyse ve mihu kurulu değilse konuşmanın başını hâlâ Earlybird bulur.
 - **İzolasyon ve hata toleransı:**
