@@ -257,4 +257,48 @@ public sealed class OpenRouterTests
         Assert.That(OpenRouterCatalog.ResolveDeepModelId("anthropic/claude-haiku-5.5", true), Is.EqualTo("anthropic/claude-sonnet-5.5"));
         Assert.That(OpenRouterCatalog.ResolveDeepModelId("openai/gpt-5", true), Is.EqualTo("openai/gpt-5"));
     }
+
+    /// <summary>A model that always thinks and takes no forced tool must end on "minimal", never on its "max" default.</summary>
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task LowestEffort_StepsDownToMinimal_WhenModelMustThink(bool streaming)
+    {
+        const string ok = """{"choices":[{"message":{"content":"{\"actions\":[],\"done\":true,\"say\":\"ok\"}"}}]}""";
+        const string okSse = "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"actions\\\":[],\\\"done\\\":true,\\\"say\\\":\\\"ok\\\"}\"}}]}}]}\n\ndata: [DONE]\n\n";
+        var sent = new List<string>();
+        var handler = new StubHttpMessageHandler(req =>
+        {
+            using var doc = JsonDocument.Parse(req.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var root = doc.RootElement;
+            string effort = root.TryGetProperty("reasoning", out var r) ? r.GetProperty("effort").GetString()! : "missing";
+            bool forced = root.GetProperty("tool_choice").ValueKind == JsonValueKind.Object;
+            sent.Add($"{effort}/{(forced ? "forced" : "auto")}");
+            if (effort == "none")
+                return new HttpResponseMessage(HttpStatusCode.BadRequest) { Content = new StringContent("""{"error":{"message":"Reasoning is mandatory"}}""") };
+            if (forced)
+                return new HttpResponseMessage(HttpStatusCode.NotFound) { Content = new StringContent("""{"error":{"message":"No endpoints support the provided 'tool_choice' value"}}""") };
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = streaming
+                    ? new StringContent(okSse, Encoding.UTF8, "text/event-stream")
+                    : new StringContent(ok, Encoding.UTF8, "application/json")
+            };
+        });
+        using var http = new HttpClient(handler);
+        var client = new CustomOpenAIClient(http);
+        var payload = new LLMRequestPayload(
+            "sys", [new ConversationMessage(ConversationRole.User, "aç")], "meta/muse-ember-1.1", "sk-or-test",
+            ModelTier.Fast, ReasoningEffortLevel.Lowest, CustomBaseUrl: OpenRouterCatalog.BaseUrl);
+
+        for (int turn = 0; turn < 2; turn++)
+        {
+            var result = streaming
+                ? await client.ExecutePlanStreamingAsync(payload, _ => { })
+                : await client.ExecutePlanAsync(payload);
+            Assert.That(result.Plan.Say, Is.EqualTo("ok"));
+        }
+
+        // The second turn starts from what the first one learned.
+        Assert.That(sent, Is.EqualTo(new[] { "none/forced", "minimal/forced", "minimal/auto", "minimal/auto" }));
+    }
 }

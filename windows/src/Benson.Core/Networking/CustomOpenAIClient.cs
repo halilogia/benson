@@ -23,7 +23,8 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         bool ForceToolChoice = true,
         bool IncludeReasoningEffort = true,
         bool SupportsStreaming = true,
-        bool IncludeThinkingToggle = true);
+        bool IncludeThinkingToggle = true,
+        string LowestEffort = "none");
 
     private static readonly EndpointCapabilities DefaultCapabilities = new(true, true, true, true);
 
@@ -51,6 +52,46 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
             _httpClient = LlmNetworking.CreateHardenedClient(TimeSpan.FromSeconds(70));
             _streamClient = LlmNetworking.SharedStreamClient;
         }
+    }
+
+    /// <summary>
+    /// Effort sent for the lowest setting. OpenRouter models think by default, some at "max", so leaving the
+    /// field out would make the lowest setting the slowest one. Other endpoints keep getting no field.
+    /// </summary>
+    private static string? LowestEffortFor(LLMRequestPayload payload, Uri endpointUri, EndpointCapabilities caps) =>
+        caps.IncludeReasoningEffort && payload.ReasoningEffort == ReasoningEffortLevel.Lowest && IsOpenRouter(endpointUri)
+            ? caps.LowestEffort
+            : null;
+
+    private static bool IsOpenRouter(Uri uri) =>
+        uri.Host.Equals("openrouter.ai", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What to send after a rejected request, or <see langword="null"/> when nothing is left to drop. OpenRouter
+    /// fields go one at a time: a model that rejects a forced tool must not lose its low thinking setting too.
+    /// </summary>
+    private static EndpointCapabilities? NextAttempt(
+        int status, string errorBody, LLMRequestPayload payload, Uri endpointUri, EndpointCapabilities caps)
+    {
+        string? lowest = LowestEffortFor(payload, endpointUri, caps);
+        bool toolChoiceRejected = errorBody.Contains("tool_choice", StringComparison.OrdinalIgnoreCase);
+        // OpenRouter answers 404 when no provider of the model accepts the requested tool_choice.
+        if (status is not (400 or 422) && !(status == 404 && toolChoiceRejected && IsOpenRouter(endpointUri)))
+            return null;
+
+        if (lowest is not null)
+        {
+            if (toolChoiceRejected && caps.ForceToolChoice)
+                return caps with { ForceToolChoice = false };
+            if (lowest == "none")
+                return caps with { LowestEffort = "minimal" };
+            if (caps.ForceToolChoice)
+                return caps with { ForceToolChoice = false };
+        }
+
+        return caps.ForceToolChoice || caps.IncludeReasoningEffort || caps.IncludeThinkingToggle
+            ? caps with { ForceToolChoice = false, IncludeReasoningEffort = false, IncludeThinkingToggle = false }
+            : null;
     }
 
     /// <inheritdoc />
@@ -157,32 +198,19 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         var caps = _capabilities.GetValueOrDefault(key, DefaultCapabilities);
 
         var (body, status) = await SendRequestAsync(
-            payload, endpointUri, caps.ForceToolChoice, caps.IncludeReasoningEffort, caps.IncludeThinkingToggle, isLocal, ct).ConfigureAwait(false);
+            payload, endpointUri, caps, isLocal, ct).ConfigureAwait(false);
 
-        string finalBody;
-        if ((status is 400 or 422) && (caps.ForceToolChoice || caps.IncludeReasoningEffort || caps.IncludeThinkingToggle))
+        while (NextAttempt(status, body, payload, endpointUri, caps) is { } next)
         {
-            _capabilities.AddOrUpdate(
-                key,
-                new EndpointCapabilities(ForceToolChoice: false, IncludeReasoningEffort: false, SupportsStreaming: true, IncludeThinkingToggle: false),
-                (_, existing) => existing with { ForceToolChoice = false, IncludeReasoningEffort = false, IncludeThinkingToggle = false });
+            caps = next;
+            _capabilities[key] = caps;
+            (body, status) = await SendRequestAsync(payload, endpointUri, caps, isLocal, ct).ConfigureAwait(false);
+        }
 
-            var retry = await SendRequestAsync(
-                payload, endpointUri, forceToolChoice: false, includeReasoningEffort: false, includeThinkingToggle: false, isLocal, ct).ConfigureAwait(false);
-            if (retry.Status is < 200 or >= 300)
-                throw LLMClientException.HttpError(retry.Status, LlmNetworking.ScrubErrorBody(retry.Body, payload.ApiKey));
-            finalBody = retry.Body;
-        }
-        else if (status is >= 200 and < 300)
-        {
-            finalBody = body;
-        }
-        else
-        {
+        if (status is < 200 or >= 300)
             throw LLMClientException.HttpError(status, LlmNetworking.ScrubErrorBody(body, payload.ApiKey));
-        }
 
-        var (plan, usage) = ParseChatCompletionsResponse(finalBody, payload.ModelId, isLocal, endpointUri);
+        var (plan, usage) = ParseChatCompletionsResponse(body, payload.ModelId, isLocal, endpointUri);
         return new LLMResponseResult(plan, LlmNetworking.ElapsedMs(start), payload.ModelId, usage);
     }
 
@@ -224,7 +252,8 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         async Task<HttpResponseMessage> SendStreamAsync(EndpointCapabilities c)
         {
             using var request = BuildHttpRequest(
-                payload, endpointUri, c.ForceToolChoice, c.IncludeReasoningEffort, c.IncludeThinkingToggle, isLocal, acceptSse: true);
+                payload, endpointUri, c.ForceToolChoice, c.IncludeReasoningEffort, c.IncludeThinkingToggle, isLocal, acceptSse: true,
+                lowestEffort: LowestEffortFor(payload, endpointUri, c));
             var response = await _streamClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
             LlmRetryContext.Record(response);
             return response;
@@ -236,24 +265,21 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         {
             int status = (int)resp.StatusCode;
 
-            if ((status is 400 or 422) && (activeCaps.ForceToolChoice || activeCaps.IncludeReasoningEffort || activeCaps.IncludeThinkingToggle))
+            string errorBody = string.Empty;
+            while (status is 400 or 404 or 422)
             {
-                _ = await LlmNetworking.ReadLimitedErrorBodyAsync(resp.Content, 4096, ct).ConfigureAwait(false);
+                errorBody = await LlmNetworking.ReadLimitedErrorBodyAsync(resp.Content, 4096, ct).ConfigureAwait(false);
+                if (NextAttempt(status, errorBody, payload, endpointUri, activeCaps) is not { } next)
+                    break;
                 resp.Dispose();
-                var relaxed = new EndpointCapabilities(
-                    ForceToolChoice: false,
-                    IncludeReasoningEffort: false,
-                    SupportsStreaming: true,
-                    IncludeThinkingToggle: false);
-                _capabilities[key] = relaxed;
-                activeCaps = relaxed;
+                _capabilities[key] = next;
+                activeCaps = next;
                 resp = await SendStreamAsync(activeCaps).ConfigureAwait(false);
                 status = (int)resp.StatusCode;
             }
 
             if (status is 400 or 422)
             {
-                _ = await LlmNetworking.ReadLimitedErrorBodyAsync(resp.Content, 4096, ct).ConfigureAwait(false);
                 _capabilities[key] = new EndpointCapabilities(
                     ForceToolChoice: false,
                     IncludeReasoningEffort: false,
@@ -264,7 +290,9 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
 
             if (status is < 200 or >= 300)
             {
-                string errRaw = await LlmNetworking.ReadLimitedErrorBodyAsync(resp.Content, 4096, ct).ConfigureAwait(false);
+                string errRaw = status == 404
+                    ? errorBody // already read above
+                    : await LlmNetworking.ReadLimitedErrorBodyAsync(resp.Content, 4096, ct).ConfigureAwait(false);
                 throw LLMClientException.HttpError(status, LlmNetworking.ScrubErrorBody(errRaw, payload.ApiKey));
             }
 
@@ -448,10 +476,11 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         bool includeReasoningEffort = true,
         bool includeThinkingToggle = true,
         bool isLocal = false,
-        bool acceptSse = false)
+        bool acceptSse = false,
+        string? lowestEffort = null)
     {
         HttpContent body = LlmNetworking.CreateSortedJsonContent(BuildRequestNode(
-            payload, forceToolChoice, includeReasoningEffort, isLocal, stream: acceptSse, includeThinkingToggle: includeThinkingToggle));
+            payload, forceToolChoice, includeReasoningEffort, isLocal, stream: acceptSse, includeThinkingToggle: includeThinkingToggle, lowestEffort));
         return CreateRequest(endpointUri, payload.ApiKey, body, acceptSse);
     }
 
@@ -474,7 +503,8 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
         bool includeReasoningEffort,
         bool isLocal,
         bool stream,
-        bool includeThinkingToggle)
+        bool includeThinkingToggle,
+        string? lowestEffort = null)
     {
         var apiMessages = new JsonArray
         {
@@ -557,6 +587,8 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
 
         if (includeReasoningEffort && payload.ReasoningEffort.CustomOpenAIValue(isLocal) is { } effort)
             root["reasoning_effort"] = effort;
+        else if (lowestEffort is not null)
+            root["reasoning"] = new JsonObject { ["effort"] = lowestEffort };
 
         if (includeThinkingToggle && payload.ReasoningEffort == ReasoningEffortLevel.Lowest &&
             CoreEnumExtensions.SupportsThinkingToggle(payload.ModelId))
@@ -634,14 +666,13 @@ public sealed class CustomOpenAIClient : IJarvisLLMClient
     private async Task<(string Body, int Status)> SendRequestAsync(
         LLMRequestPayload payload,
         Uri endpointUri,
-        bool forceToolChoice,
-        bool includeReasoningEffort,
-        bool includeThinkingToggle,
+        EndpointCapabilities caps,
         bool isLocal,
         CancellationToken ct)
     {
         using var req = BuildHttpRequest(
-            payload, endpointUri, forceToolChoice, includeReasoningEffort, includeThinkingToggle, isLocal, acceptSse: false);
+            payload, endpointUri, caps.ForceToolChoice, caps.IncludeReasoningEffort, caps.IncludeThinkingToggle, isLocal, acceptSse: false,
+            lowestEffort: LowestEffortFor(payload, endpointUri, caps));
         using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
         LlmRetryContext.Record(resp);
         int status = (int)resp.StatusCode;

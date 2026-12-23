@@ -62,6 +62,11 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
 - **Testler:** `windows/src/Benson.Tests/TurkishSupportTests.cs` ve `windows/src/Benson.Tests/SttAccuracyTests.cs` (`tr-TR` varsayılanı ve `TurkishWhisper` metadata kontrolleri dahil).
 - **Proje kural dosyası:** `AGENTS.md` (İngilizce).
 
+### G. OpenRouter Modellerinde Düşük Düşünme Ayarı
+- **Dosya:** `windows/src/Benson.Core/Networking/CustomOpenAIClient.cs`.
+- En düşük düşünme ayarında Claude dışındaki OpenRouter modellerine hiçbir ayar gitmiyordu; bazı modellerin varsayılanı `max` olduğu için "en hızlı" ayar en yavaş hâle geliyordu. Artık `none` gönderilir; model reddederse `minimal`, zorunlu araç seçimini reddederse `auto` denenir ve sonuç uygulama açık kaldıkça hatırlanır.
+- Sahte sunucuyla test edildi, gerçek Muse ile denenmedi.
+
 ## 2. Derleme, Test ve Çalıştırma
 
 ```powershell
