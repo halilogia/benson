@@ -56,7 +56,8 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
 
 ### E. Komut Kayıtları
 - `Logs\events.log`: her komut için yol (`local`/`model`), sonuç, süre, tur, eylem ve yaklaşık maliyet satırı; yerelde çalışan komutun ne yaptığı.
-- `Logs\runs.csv`: aynı ölçümlerin kalıcı kaydı. **Komut metni yazılmaz.**
+- `Logs\runs.csv`: aynı ölçümlerin kalıcı kaydı ve kullanılan model. **Komut metni yazılmaz.**
+- `Logs\test.log`: yalnız `settings.json` içinde `"TestLogging": true` ise yazılır (varsayılan kapalı). Bütün kayıt satırlarını ve her model adımının süre, token, maliyet ve eylemlerini tutar. Komut metnini içerir, klavyeyle yazılan metnin yalnız uzunluğunu yazar.
 
 ### F. Birim Testleri ve Proje Kuralları
 - **Testler:** `windows/src/Benson.Tests/TurkishSupportTests.cs` ve `windows/src/Benson.Tests/SttAccuracyTests.cs` (`tr-TR` varsayılanı ve `TurkishWhisper` metadata kontrolleri dahil).

@@ -67,6 +67,8 @@ public sealed class AppSettings
     public bool ListeningEnabled { get; set; } = true;
 
     public bool ScreenshotEveryTurn { get; set; } = true;
+    /// <summary>Off by default: keeps every log line plus one line per model step in <c>Logs\test.log</c>, command text included.</summary>
+    public bool TestLogging { get; set; }
     public bool SnapNearMissClicks { get; set; } = true;
     public bool NumberedMarksForCustomModels { get; set; } = false;
     public bool UseDeepEscalation { get; set; } = false;

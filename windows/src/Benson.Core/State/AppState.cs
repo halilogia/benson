@@ -1240,6 +1240,7 @@ public sealed class AppState : INotifyPropertyChanged
         var safe = PrivacyRedactor.RedactText(message).Trim();
         if (safe.Length == 0) return;
         var line = $"[{DateTime.Now:HH:mm:ss}] {safe}";
+        AppendTestLog(safe);
         bool scheduleFlush = false;
         lock (_logLock)
         {
@@ -1264,11 +1265,34 @@ public sealed class AppState : INotifyPropertyChanged
     }
 
     /// <summary>Logs how one command ran and appends it (without its text) to the permanent <c>runs.csv</c>.</summary>
-    public void RecordRun(Brain.TaskRunSummary run, TimeSpan elapsed, double estimatedUsd)
+    public void RecordRun(Brain.TaskRunSummary run, TimeSpan elapsed, double estimatedUsd, string? model = null)
     {
         AppendLog(RunHistory.LogLine(run, elapsed, estimatedUsd));
         RunHistory.Append(Path.Combine(Path.GetDirectoryName(_eventsLogPath) ?? string.Empty, RunHistory.FileName),
-            DateTimeOffset.Now, run, elapsed, estimatedUsd);
+            DateTimeOffset.Now, run, elapsed, estimatedUsd, model);
+    }
+
+    private const long MaxTestLogBytes = 20 * 1024 * 1024;
+    private readonly object _testLogLock = new();
+
+    /// <summary>Adds a line to <c>test.log</c> only, and only while <see cref="AppSettings.TestLogging"/> is on.</summary>
+    public void AppendTestLog(string message)
+    {
+        if (!_settings.TestLogging) return;
+        var path = Path.Combine(Path.GetDirectoryName(_eventsLogPath) ?? string.Empty, "test.log");
+        lock (_testLogLock)
+        {
+            try
+            {
+                var file = new FileInfo(path);
+                if (file.Exists && file.Length > MaxTestLogBytes) return;
+                if (file.DirectoryName is { } dir) Directory.CreateDirectory(dir);
+                File.AppendAllText(path, $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff}] {PrivacyRedactor.RedactText(message).Trim()}{Environment.NewLine}");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
     }
 
     public void ClearLog()

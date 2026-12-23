@@ -89,6 +89,7 @@ public sealed class JarvisOrchestrator : IDisposable
         public TaskRunOutcome? Outcome;
         public string? Detail;
         public double StartUsd;
+        public string? Model;
         public readonly System.Diagnostics.Stopwatch Clock = System.Diagnostics.Stopwatch.StartNew();
     }
 
@@ -841,7 +842,7 @@ public sealed class JarvisOrchestrator : IDisposable
         }
         // The rolling total survives a session clear mid-run, unlike UsageStats.
         double usd = Math.Max(0, _state.MonthlyUsageStats.TotalEstimatedUsd - run.StartUsd);
-        _state.RecordRun(summary, run.Clock.Elapsed, usd);
+        _state.RecordRun(summary, run.Clock.Elapsed, usd, run.Model);
         try { TaskFinished?.Invoke(summary); } catch { }
     }
 
@@ -2061,6 +2062,8 @@ public sealed class JarvisOrchestrator : IDisposable
 
             _state.LastLatencyMs = llmResult.LatencyMs;
             _state.RecordUsage(llmResult.Usage.InputTokens, llmResult.Usage.CachedReadTokens, llmResult.Usage.OutputTokens, llmResult.Usage.EstimatedUsd);
+            lock (_lock) run.Model = llmResult.ModelUsed;
+            _state.AppendTestLog(RunHistory.TurnLine(turn, llmResult, turnEffort, activeFrame?.EncodedSize));
             var plan = llmResult.Plan;
 
             bool shouldHonorIgnore = IgnorePolicy.ShouldHonorIgnore(

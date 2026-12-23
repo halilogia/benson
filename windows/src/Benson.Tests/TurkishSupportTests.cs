@@ -166,6 +166,34 @@ public sealed class TurkishSupportTests
         Assert.That(TurkishCommands.ParseMemoryCommand("Hafızanı sil.")?.Kind, Is.EqualTo(Benson.Core.Models.MemoryCommandKind.ForgetAll));
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void TestLog_IsWrittenOnlyWhenOn_AndHidesTypedText(bool on)
+    {
+        var dir = Directory.CreateTempSubdirectory("benson-testlog-").FullName;
+        try
+        {
+            var settings = Path.Combine(dir, "settings.json");
+            File.WriteAllText(settings, on ? """{"TestLogging": true}""" : "{}");
+            var state = new Benson.Core.State.AppState(new Benson.Core.Security.InMemorySecretStore(), settingsPath: settings, eventsLogPath: Path.Combine(dir, "events.log"));
+            var plan = new Benson.Core.Models.ModelPlanResponse
+            {
+                Actions = [new() { Op = "press", Target = "Profil" }, new() { Op = "type", Text = "gizli yazı" }]
+            };
+            state.AppendTestLog(Benson.Core.State.RunHistory.TurnLine(
+                2, new(plan, 840, "model-x", new(1200, 900, 0, 60, 0.0001)), Benson.Core.Models.ReasoningEffortLevel.Lowest, null));
+
+            var log = Path.Combine(dir, "test.log");
+            Assert.That(File.Exists(log), Is.EqualTo(on));
+            if (on)
+                Assert.That(File.ReadAllText(log), Does.Contain("Turn 2 [model-x").And.Contain("press Profil; type 10 chars").And.Not.Contain("gizli"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
     [Test]
     public void RunHistory_WritesHeaderOnce_AndNeverTheCommandText()
     {
@@ -174,14 +202,14 @@ public sealed class TurkishSupportTests
         {
             var run = new Benson.Core.Brain.TaskRunSummary(Guid.NewGuid(), "gizli komut", Benson.Core.Brain.TaskRunOutcome.Completed, 3, 2, 0, false, null);
             var at = new DateTimeOffset(2026, 12, 23, 2, 35, 44, TimeSpan.FromHours(3));
-            Benson.Core.State.RunHistory.Append(path, at, run, TimeSpan.FromSeconds(20.7), 0.0021);
+            Benson.Core.State.RunHistory.Append(path, at, run, TimeSpan.FromSeconds(20.7), 0.0021, "meta/muse-ember-1.1");
             Benson.Core.State.RunHistory.Append(path, at, run with { HandledLocally = true }, TimeSpan.FromMilliseconds(20), 0);
 
             Assert.That(File.ReadAllLines(path), Is.EqualTo(new[]
             {
-                "time,path,outcome,seconds,turns,actions,usd",
-                "2026-12-23T02:35:44+03:00,model,Completed,20.70,3,2,0.002100",
-                "2026-12-23T02:35:44+03:00,local,Completed,0.02,3,2,0.000000"
+                "time,path,outcome,seconds,turns,actions,usd,model",
+                "2026-12-23T02:35:44+03:00,model,Completed,20.70,3,2,0.002100,meta/muse-ember-1.1",
+                "2026-12-23T02:35:44+03:00,local,Completed,0.02,3,2,0.000000,"
             }));
         }
         finally
