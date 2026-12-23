@@ -40,8 +40,7 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
   - `base-encoder.int8.onnx`, `base-decoder.int8.onnx`, `base-tokens.txt` dosyaları kullanılır.
 - **`Türkçe (small)` seçeneği (~610 MB indirme, diskte ~375 MB):** resmî `sherpa-onnx-whisper-small` arşivi `whisper-tr-small` klasörüne kurulur (SHA-256 `486a46afbb7ba798507190ffe02fea2dd726049af212e774537efac6afb210a6`). `Türkçe (Whisper)` adı `Türkçe (base)` oldu.
   - **Ölçüm (2026-12-23, 15 cümle, Windows "Tolga" sentetik sesi, 4 iş parçacığı):** temiz seste kelime hatası base %53, small %47; medyan süre 0,5 sn ve 1,2 sn. 5 dB gürültüde ikisi de 15 cümlenin hiçbirini tam doğru çözemedi. Gerçek insan sesiyle ölçülmedi. Fark küçük olduğu için varsayılan `base` kaldı.
-- **Ses modeli karşılaştırma aracı:** `python windows/scripts/stt_compare.py` 15 komutu kendi sesinle kaydeder; whisper base/small ile `seda-v0.2` ve `seda-v0.2-tiny` modellerini aynı kayıtlarda ölçer. Kayıt, model ve rapor `.local/stt-bench/` içinde kalır (git dışı).
-  - Sentetik sesle ilk sonuç (2026-12-23): kelime hatası base %57, small %43, seda-tiny %22, seda-v0.2 %12. seda henüz Benson'a **bağlı değil**.
+- **Yerel model karşılaştırması (2026-12-23, 15 komut, gerçek kullanıcı sesi):** kelime hatası whisper-base %67, whisper-small %35, `seda-v0.2-tiny` %29, `seda-v0.2` %25. seda henüz Benson'a **bağlı değil**.
 - **İzolasyon ve hata toleransı:**
   - Parakeet indirme/kurulu kontrolü `whisper-tr` klasöründen ayrıdır.
   - `SttLanguage` açıkça `"en"` seçilirse Türkçe Whisper yerine Parakeet kullanılır.
