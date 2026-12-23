@@ -1,3 +1,7 @@
+> **Türkçe fork.** Bu depo [kenveroworks/benson](https://github.com/kenveroworks/benson) projesinin gayriresmî bir fork'udur ve Türkçe sesli kullanım ekler (Windows'ta denendi). Türkçe konuşma tanıma: Powered by [mihu](https://huggingface.co/mihuai/turkish-stt-66m-v2). Farklar, kurulum ve bilinen eksikler: [TURKCE_FORK.md](TURKCE_FORK.md). Aşağıdaki indirme bağlantıları asıl projenindir ve Türkçe eklemeleri içermez.
+>
+> *Unofficial Turkish fork. The download links below are for the original project and do not include the Turkish additions.*
+
 <p align="center">
   <img src="docs/icon.png" width="96" height="96" alt="Benson app icon" />
 </p>

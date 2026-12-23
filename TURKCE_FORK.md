@@ -68,7 +68,9 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
 - `Logs\runs.csv`: aynı ölçümlerin kalıcı kaydı ve kullanılan model. **Komut metni yazılmaz.**
 - `Logs\test.log`: yalnız `settings.json` içinde `"TestLogging": true` ise yazılır (varsayılan kapalı). Bütün kayıt satırlarını ve her model adımının süre, token, maliyet ve eylemlerini tutar. Komut metnini içerir, klavyeyle yazılan metnin yalnız uzunluğunu yazar.
 
-### F. Daha Az Model Turu
+### F. Daha Az Model Turu (deneysel)
+> Yalnız sahte site ve sahte modelle doğrulandı. İlk gerçek denemelerde hızlanma görülmedi: biri 5 tur sürdü, biri uydurma adres açtı. Sonraki düzeltmeler gerçek modelle henüz ölçülmedi. Öğrenilen adresler gerçek kullanımda işe yaramazsa kaldırılacak.
+
 - **Toplu adım:** model öngördüğü bütün adımları tek yanıtta yollar. Sayfa veya uygulama açan adımdan sonra Benson yeni ekranı kendisi bekler ve okur; güvenlik ve onay kontrolü yeni sayfaya göre yapılır. Eski ekran görüntüsünden seçilmiş koordinata tıklanmaz. Küçük modeller genel kurala uymadığı için kısa bir örnek (`PlanAheadNote`) her turda komutun yanına eklenir. Yeni açılan sayfada aranan yazı yoksa bekleme en fazla 5 sn sürer, ekran durulduysa daha erken biter.
 - **Son kontrol:** model `done` ile birlikte görünmesi gereken yazıyı (`expect`) verir, Benson ekranda arar. Yazı görünürse ek tur yoktur; görünmezse iş bir kez modele döner. Önceden ekranda olan yazı kanıt sayılmaz.
 - **Uydurma adres açılmaz:** model bir sitenin alt sayfasını yalnız adres gerçekten görüldüyse (komutta, ekranda, araç sonucunda, hafızada) açabilir. Değilse sitenin ana sayfası açılır ve model bağlantıya basar (`GuessedAddressPolicy`). Örnek: `x.com/profile` senin profilin değil, "profile" adlı kullanıcınındır.
@@ -82,7 +84,7 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
 ### H. OpenRouter Modellerinde Düşük Düşünme Ayarı
 - **Dosya:** `windows/src/Benson.Core/Networking/CustomOpenAIClient.cs`.
 - En düşük düşünme ayarında Claude dışındaki OpenRouter modellerine hiçbir ayar gitmiyordu; bazı modellerin varsayılanı `max` olduğu için "en hızlı" ayar en yavaş hâle geliyordu. Artık `none` gönderilir; model reddederse `minimal`, zorunlu araç seçimini reddederse `auto` denenir ve sonuç uygulama açık kaldıkça hatırlanır.
-- Sahte sunucuyla test edildi, gerçek Muse ile denenmedi.
+- Sahte sunucuyla test edildi; Muse Ember gerçek kullanımda en düşük ayarla çalıştı.
 
 ## 2. Derleme, Test ve Çalıştırma
 
@@ -102,6 +104,6 @@ windows/src/Benson.Windows/bin/Release/net9.0-windows10.0.19041.0/Benson.exe
 - Eski kurulu Benson açıksa önce kapatın, ardından yeni `Benson.exe`'yi normal kullanıcı olarak (yönetici yetkisi olmadan) çalıştırın.
 
 ## 3. Bilinen / Doğrulanmamış Noktalar
-- `TurkishSupportTests` + `SttAccuracyTests` (**80/80 test**) ve `Release` derlemesi (**0 hata**) doğrulanmıştır.
-- Canlı sesli komut (yerel `whisper-tr` ONNX modeli ve Groq/OpenAI STT) ile masaüstü komut testleri kullanıcı tarafından yapılmalıdır.
+- 2026-12-23: test takımının tamamı (**482/482**) ve Windows `Release` ile Linux derlemeleri (**0 hata**) doğrulandı. Linux sürümü çalıştırılarak denenmedi.
+- `Türkçe (mihu)` ile canlı sesli komut gerçek kullanımda denendi. `Türkçe (Whisper)` ve Groq/OpenAI ile canlı kullanım denenmedi.
 - `SettingsWindow` içinde `SttLanguage` seçici arayüzü henüz eklenmemiştir (varsayılan `"tr"` olarak çalışır; gerekirse `settings.json` içinden değiştirilebilir).
