@@ -1,4 +1,5 @@
 using Benson.Core.Models;
+using Benson.Core.Abstractions;
 
 namespace Benson.Core.Brain;
 
@@ -107,6 +108,25 @@ public static class CompletionCheck
             terms.Add(full.Length <= 60 ? full : full[..60]);
         return terms;
     }
+
+    /// <summary>
+    /// The model may finish in the same answer as its last steps. Benson then looks for the promised text itself,
+    /// which replaces the extra model turn that only confirmed the result.
+    /// </summary>
+    public static bool CanProveLocally(ModelPlanResponse plan, bool anyFailed, CompletionCheckSetting setting) =>
+        plan.Done && !anyFailed && plan.Actions.Count > 0 &&
+        setting != CompletionCheckSetting.Off && !string.IsNullOrWhiteSpace(plan.Expect);
+
+    /// <summary>Text that was on screen before the steps ran proves nothing about them.</summary>
+    public static bool WasAlreadyVisible(string? expected, AccessibilitySnapshot before, IReadOnlyList<OcrTextTarget> ocrBefore)
+    {
+        var terms = SearchTerms(expected);
+        bool Has(string? text) => !string.IsNullOrEmpty(text) && terms.Any(t => text.Contains(t, StringComparison.OrdinalIgnoreCase));
+        return Has(before.WindowTitle) || before.Nodes.Any(n => Has(n.Title) || Has(n.Value)) || ocrBefore.Any(o => Has(o.Text));
+    }
+
+    public static string NotSeenNote(string? expected) =>
+        $"HINT: You set done, but \"{(expected ?? string.Empty).Trim()}\" did not appear on screen. Look at the screenshot: finish what is missing, or set done with an `expect` that is really visible.";
 
     public static string UnconfirmedReply(string? expected)
     {

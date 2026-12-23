@@ -49,6 +49,7 @@ public sealed class JarvisOrchestrator : IDisposable
     private readonly SafetyGate _safety;
     private readonly ActionJournal _journal;
     private readonly JarvisMemoryStore _memory;
+    private readonly LearnedRoutes _routes;
     private readonly LocalWatcherManager _watcher;
     private readonly GuideModeController _guide;
     private readonly IAccessibilityEngine _ax;
@@ -223,6 +224,7 @@ public sealed class JarvisOrchestrator : IDisposable
         _safety = safety;
         _journal = journal;
         _memory = memory;
+        _routes = new LearnedRoutes(Path.Combine(Path.GetDirectoryName(memory.FilePath) ?? string.Empty, LearnedRoutes.FileName));
         _watcher = watcher;
         _guide = guide;
         _ax = ax;
@@ -577,7 +579,7 @@ public sealed class JarvisOrchestrator : IDisposable
                 var turnText = OrchestratorHelpers.ComposeTurnText(
                     trimmed, null, 1, _tools.DefaultBrowserName(), desktop, new SizeD(1920, 1080),
                     null, frame, cursor, [], [], 0, null, _state.EnableShellAndScripts,
-                    _state.BackgroundModeEnabled, _state.EnablePrivacyShield, null, _memory.LoadPromptSnippet(),
+                    _state.BackgroundModeEnabled, _state.EnablePrivacyShield, KnownAddressContext(trimmed), _memory.LoadPromptSnippet(),
                     coordinateSpace: route.CoordSpace, extraTrustedNote: SpeechNote());
                 List<ConversationMessage> msgs;
                 lock (_lock) msgs = [.. _sessionMessages.Select(m => m.Clone()), new ConversationMessage(ConversationRole.User, turnText, imageBase64: b64, imageWidth: (int?)frame?.EncodedSize.Width, imageHeight: (int?)frame?.EncodedSize.Height)];
@@ -1331,6 +1333,43 @@ public sealed class JarvisOrchestrator : IDisposable
     private string? SpeechNote() =>
         _state.ShouldListenInTurkish(turkishModelInstalled: true) ? TurkishSpeech.MishearingNote : null;
 
+    private LearnedRoute? KnownRoute(string command) => _state.LearnRoutes ? _routes.Find(command) : null;
+
+    private List<string>? KnownAddressContext(string command) =>
+        KnownRoute(command) is { } known ? [LearnedRoutes.ContextBlock(known)] : null;
+
+    /// <summary>
+    /// Remembers where a navigation-only command ended, and drops an address that no longer led to a finished run.
+    /// </summary>
+    private void LearnRoute(string command, bool completed, string? openedUrl, IReadOnlyList<string> ops)
+    {
+        if (!_state.LearnRoutes || openedUrl is null) return;
+        if (!completed)
+        {
+            if (KnownRoute(command) is { } stale && SafetyGate.CanonicalUrlKey(stale.Url) == SafetyGate.CanonicalUrlKey(openedUrl))
+                _routes.Forget(stale);
+            return;
+        }
+        if (!LearnedRoutes.IsNavigationOnly(ops)) return;
+        var page = _ax.CaptureFrontmostSnapshot(40, 7, _state.ExcludedAppNameSet());
+        if (LearnedRoutes.LearnableAddress(openedUrl, page) is { } address && !ContainsSecretRawOrUnescaped(address))
+            _routes.Remember(command, address);
+    }
+
+    /// <summary>
+    /// Before the next step of a batch that opened a page or app: waits for the target of a named press and re-reads the
+    /// screen, so the step and its safety check see the new page and not the one from the screenshot.
+    /// </summary>
+    private async Task<AccessibilitySnapshot> ReadOpenedScreenAsync(ActionStep next, CancellationToken ct)
+    {
+        if (next.Op is "press" or "ocr_click" && !string.IsNullOrWhiteSpace(next.Target))
+        {
+            _vision.SetActingHighFps(false);
+            await WaitForVisibleTextAsync(next.Target, null, WaitPolicy.DefaultOpenExpectTimeoutMs, ct).ConfigureAwait(false);
+        }
+        return _ax.CaptureFrontmostSnapshot(60, 9, _state.ExcludedAppNameSet());
+    }
+
     private async Task RunCommandPipelineAsync(Guid taskId, string command, bool fromOpenSession, byte[]? openWav, ActiveDraft? matchingDraft, bool skipTier0, bool shouldSettleScroll, RunTracker run, CancellationToken ct)
     {
         if (!skipTier0 && await TryLocalFastPathAsync(command, fromOpenSession, ct).ConfigureAwait(false))
@@ -1395,6 +1434,9 @@ public sealed class JarvisOrchestrator : IDisposable
         string? lastUnsentSay = null;
         string? extraTrustedNoteForNextTurn = SpeechNote();
         var pendingCompletionCheck = CompletionCheckMode.None;
+        int unseenResultRetries = 0;
+        string? lastOpenedUrl = null;
+        var executedOps = new List<string>();
         int? turnLimitOverride = TurnLimitOverride;
         int turnLimit = TurnBudgetPolicy.InitialLimit(turnLimitOverride);
         int turnsCompleted = 0;
@@ -1467,6 +1509,24 @@ public sealed class JarvisOrchestrator : IDisposable
             AccessibilitySnapshot desktop;
             IReadOnlyList<OcrTextTarget> turnOcrTargets = [];
             string turnBrowserUrl = string.Empty;
+            var turnClock = System.Diagnostics.Stopwatch.StartNew();
+            long modelStartMs = 0;
+            var stepTimes = new List<string>();
+            bool openedInBatch = false;
+            var screenBeforeSteps = new AccessibilitySnapshot(0, "", "", "", null, [], []);
+            bool openedScreenUnread = false;
+            string openedUrlInBatch = string.Empty;
+            void NoteStep(ActionStep done, long startedMs)
+            {
+                stepTimes.Add($"{done.Op} {turnClock.ElapsedMilliseconds - startedMs}");
+                executedOps.Add(done.Op);
+                if (done.Op is not ("open_url" or "open_app")) return;
+                openedInBatch = openedScreenUnread = true;
+                openedUrlInBatch = done.Op == "open_url" ? done.Url ?? done.Target ?? string.Empty : string.Empty;
+                if (done.Op == "open_url") lastOpenedUrl = openedUrlInBatch;
+            }
+            void LogTurnTiming(long settleMs) => _state.AppendTestLog(
+                $"Turn {turn} timing: screen read {modelStartMs} ms, steps {(stepTimes.Count > 0 ? string.Join(", ", stepTimes) : "none")} ms, settle {settleMs} ms, whole turn {turnClock.ElapsedMilliseconds} ms");
             int streamExecutedCount = 0;
             bool streamHaltedForRisk = false;
             bool streamFailedEarly = false;
@@ -1502,6 +1562,7 @@ public sealed class JarvisOrchestrator : IDisposable
                 !ScreenHistoryPolicy.ShouldAutoAttachFilmstripOnTurn1(command))
             {
                 desktop = matchingDraft.Desktop;
+                screenBeforeSteps = desktop;
                 activeFrame = matchingDraft.Frame;
                 turnTier = activeFrame is not null ? ModelTier.Vision : ModelTier.Fast;
                 turnModelId = route.ModelIdFor(turnTier);
@@ -1691,6 +1752,7 @@ public sealed class JarvisOrchestrator : IDisposable
                 var extraCtx = new List<string>();
                 if (turn == 1)
                 {
+                    extraCtx.AddRange(KnownAddressContext(command) ?? []);
                     if (OrchestratorHelpers.ShouldReadSelectionContext(command))
                     {
                         var sel = _ax.ReadSelectedTextIfSafe();
@@ -1813,6 +1875,8 @@ public sealed class JarvisOrchestrator : IDisposable
                 if (preActionHash == 0 && activeFrame is not null && !activeFrame.IsWindowCrop)
                     preActionHash = activeFrame.DHash;
 
+                modelStartMs = turnClock.ElapsedMilliseconds;
+                screenBeforeSteps = desktop;
                 var channel = Channel.CreateUnbounded<ActionStep>();
                 var capturedFrame = activeFrame;
                 var capturedCmd = activeUserCommand;
@@ -1843,6 +1907,13 @@ public sealed class JarvisOrchestrator : IDisposable
                                 streamHaltedForRisk = true;
                                 continue;
                             }
+                            if (openedScreenUnread)
+                            {
+                                streamDesktop = await ReadOpenedScreenAsync(step, consumerToken).ConfigureAwait(false);
+                                capturedBrowserUrl = openedUrlInBatch;
+                                streamRequeriedAx = true;
+                                openedScreenUnread = false;
+                            }
                             if (streamExecutedCount > 0 && lastStepAt != DateTimeOffset.MinValue)
                             {
                                 int settle = step.Op is "hotkey" or "click" or "double_click" ? 65 : 20;
@@ -1863,6 +1934,15 @@ public sealed class JarvisOrchestrator : IDisposable
                             if (BatchExecutionPolicy.ShouldStopBeforeKeys(streamPrevClickUnchanged, step.Op, _ax.IsFocusedElementTextInput()))
                             {
                                 streamResults.Add(BatchExecutionPolicy.UnchangedClickBeforeKeysNote);
+                                streamAnyFailed = true;
+                                streamFailedEarly = true;
+                                streamHaltedForRisk = true;
+                                streamExecutedCount++;
+                                continue;
+                            }
+                            if (BatchExecutionPolicy.IsBlindPoint(step, openedInBatch))
+                            {
+                                streamResults.Add(BatchExecutionPolicy.ResultLine(step.Op, BatchExecutionPolicy.BlindPointNote, failed: true));
                                 streamAnyFailed = true;
                                 streamFailedEarly = true;
                                 streamHaltedForRisk = true;
@@ -1901,6 +1981,7 @@ public sealed class JarvisOrchestrator : IDisposable
                             }
                             if (IsScreenMutatingOp(resolvedStep.Op) || (resolvedStep.Op is "ocr_click" or "press" && streamExecutedCount > 0))
                                 _vision.InvalidateBuffer();
+                            long stepStartMs = turnClock.ElapsedMilliseconds;
                             var res = await ExecuteSingleAsync(
                                 resolvedStep,
                                 capturedFrame,
@@ -1915,6 +1996,7 @@ public sealed class JarvisOrchestrator : IDisposable
                                 windowTitle: streamDesktop.WindowTitle,
                                 browserUrl: capturedBrowserUrl).ConfigureAwait(false);
                             lastStepAt = DateTimeOffset.UtcNow;
+                            NoteStep(resolvedStep, stepStartMs);
                             streamExecutedCount++;
                             anyActionsExecutedInTask = true;
                             lock (_lock) { _taskExecutedAnyAction = true; run.Actions++; }
@@ -1954,8 +2036,9 @@ public sealed class JarvisOrchestrator : IDisposable
                                 var (expectOk, expectPaused) = await WaitForVisibleTextAsync(
                                     resolvedStep.Expect!,
                                     resolvedStep.TimeoutMs,
-                                    WaitPolicy.DefaultExpectTimeoutMs,
+                                    WaitPolicy.DefaultExpectTimeoutFor(resolvedStep.Op),
                                     consumerToken).ConfigureAwait(false);
+                                stepTimes[^1] += $"+{turnClock.ElapsedMilliseconds - stepStartMs} with expect";
                                 if (expectPaused)
                                 {
                                     streamHaltedForPause = true;
@@ -2260,6 +2343,13 @@ public sealed class JarvisOrchestrator : IDisposable
                 {
                     var step = remaining[stepIdx];
                     bool nextIsTypeText = stepIdx < remaining.Count - 1 && remaining[stepIdx + 1].Op == "type_text";
+                    if (openedScreenUnread)
+                    {
+                        batchDesktop = await ReadOpenedScreenAsync(step, ct).ConfigureAwait(false);
+                        turnBrowserUrl = openedUrlInBatch;
+                        batchRequeriedAx = true;
+                        openedScreenUnread = false;
+                    }
                     ct.ThrowIfCancellationRequested();
                     if (IsPausedByUser)
                     {
@@ -2278,6 +2368,14 @@ public sealed class JarvisOrchestrator : IDisposable
                     if (_ax.IsSecureInputEnabled() && step.Op is "type_text" or "replace_selection" or "ax_set_value")
                     {
                         allResults.Add(BatchExecutionPolicy.ResultLine(step.Op, "Blocked: password field focused.", failed: true));
+                        anyFailed = true;
+                        if (stepIdx + 1 < remaining.Count)
+                            allResults.AddRange(BatchExecutionPolicy.NotExecutedLines(remaining.Skip(stepIdx + 1).ToList()));
+                        break;
+                    }
+                    if (BatchExecutionPolicy.IsBlindPoint(step, openedInBatch))
+                    {
+                        allResults.Add(BatchExecutionPolicy.ResultLine(step.Op, BatchExecutionPolicy.BlindPointNote, failed: true));
                         anyFailed = true;
                         if (stepIdx + 1 < remaining.Count)
                             allResults.AddRange(BatchExecutionPolicy.NotExecutedLines(remaining.Skip(stepIdx + 1).ToList()));
@@ -2351,6 +2449,7 @@ public sealed class JarvisOrchestrator : IDisposable
                     }
                     if (IsScreenMutatingOp(resolvedStep.Op) || (resolvedStep.Op is "ocr_click" or "press" && (streamExecutedCount > 0 || allResults.Count > 0)))
                         _vision.InvalidateBuffer();
+                    long stepStartMs = turnClock.ElapsedMilliseconds;
                     var res = await ExecuteSingleAsync(
                         resolvedStep,
                         activeFrame,
@@ -2374,6 +2473,7 @@ public sealed class JarvisOrchestrator : IDisposable
                         CancelActiveCtsIfMatches(taskId);
                         return;
                     }
+                    NoteStep(resolvedStep, stepStartMs);
                     anyActionsExecutedInTask = true;
                     lock (_lock) { _taskExecutedAnyAction = true; run.Actions++; }
                     if (res.Ok && IsScreenMutatingOp(resolvedStep.Op)) taskChangedSomething = true;
@@ -2408,8 +2508,9 @@ public sealed class JarvisOrchestrator : IDisposable
                         var (expectOk, expectPaused) = await WaitForVisibleTextAsync(
                             resolvedStep.Expect!,
                             resolvedStep.TimeoutMs,
-                            WaitPolicy.DefaultExpectTimeoutMs,
+                            WaitPolicy.DefaultExpectTimeoutFor(resolvedStep.Op),
                             ct).ConfigureAwait(false);
+                        stepTimes[^1] += $"+{turnClock.ElapsedMilliseconds - stepStartMs} with expect";
                         if (expectPaused)
                         {
                             if (stepIdx + 1 < remaining.Count)
@@ -2488,6 +2589,12 @@ public sealed class JarvisOrchestrator : IDisposable
                     extraTrustedNoteForNextTurn = "HINT: You have only waited across several turns. Act on what is visible or report to the user.";
                 }
             }
+            else if (IdleTurnPolicy.IsWaitOnly(plan))
+            {
+                observeOnlyStreak = 0;
+                observeStall = false;
+                extraTrustedNoteForNextTurn = "HINT: That turn only waited. Put the remaining steps in one `actions` list, with `expect` on the step that needs time.";
+            }
             else
             {
                 observeOnlyStreak = 0;
@@ -2503,6 +2610,30 @@ public sealed class JarvisOrchestrator : IDisposable
             bool mustObserve = IsPausedByUser || hasSteeringNow || OrchestratorHelpers.ShouldForceObserveNext(
                 plan.Actions, ranHover, ranNav, anyFailed, isMultiPart, plan.Done, reusedTab, turn, turnLimit,
                 roiUnchanged: roiUnchangedAny, canRetryUnchangedClick: roiUnchangedDoneRetries < 1);
+            bool resultSeen = false;
+            if (unseenResultRetries == 0 && turn < turnLimit && !IsPausedByUser && !hasSteeringNow && !ranHover &&
+                CompletionCheck.CanProveLocally(plan, anyFailed, CompletionCheck.ParseSetting(_state.CompletionCheckMode)) &&
+                !plan.Actions.Any(a => OrchestratorHelpers.ObserveRequiredOps.Contains(a.Op)) &&
+                !CompletionCheck.WasAlreadyVisible(plan.Expect, screenBeforeSteps, turnOcrTargets))
+            {
+                _vision.SetActingHighFps(false);
+                (resultSeen, bool lookPaused) = await WaitForVisibleTextAsync(
+                    plan.Expect!, null, ranNav ? WaitPolicy.DefaultOpenExpectTimeoutMs : CompletionCheck.LocalTimeoutMs, ct).ConfigureAwait(false);
+                hasSteeringNow = HasPendingSteering();
+                if (resultSeen && !hasSteeringNow)
+                {
+                    mustObserve = false;
+                }
+                else
+                {
+                    mustObserve = true;
+                    if (!resultSeen && !lookPaused && !hasSteeringNow)
+                    {
+                        unseenResultRetries++;
+                        extraTrustedNoteForNextTurn = CompletionCheck.NotSeenNote(plan.Expect);
+                    }
+                }
+            }
             bool forcedByUnchangedClickOnly = plan.Done && roiUnchangedAny && !IsPausedByUser && !hasSteeringNow && !ranHover && !anyFailed
                 && !plan.Actions.Any(a => OrchestratorHelpers.ObserveRequiredOps.Contains(a.Op))
                 && !(ranNav && (isMultiPart || !plan.Done) && !(reusedTab && !isMultiPart));
@@ -2541,7 +2672,8 @@ public sealed class JarvisOrchestrator : IDisposable
                     if (didStreamSay || _state.IsReplyStreaming)
                         _state.HideReply();
                 }
-                pendingCompletionCheck = CompletionCheck.SelectMode(
+                LogTurnTiming(0);
+                pendingCompletionCheck = resultSeen ? CompletionCheckMode.None : CompletionCheck.SelectMode(
                     plan.Done, plan.Expect, taskChangedSomething, CompletionCheck.ParseSetting(_state.CompletionCheckMode));
                 finishedWithOutcome = true;
                 break;
@@ -2560,6 +2692,7 @@ public sealed class JarvisOrchestrator : IDisposable
             if (didStreamSay || _state.IsReplyStreaming)
                 _state.HideReply();
 
+            long settleStartMs = turnClock.ElapsedMilliseconds;
             if (!IsPausedByUser && !hasSteeringNow && !plan.Actions.All(a => a.Op is "annotate" or "draw"))
             {
                 if (reusedTab && !ranHover && allResults.Count == 1)
@@ -2573,6 +2706,7 @@ public sealed class JarvisOrchestrator : IDisposable
                     await _vision.WaitForScreenSettleAsync(preActionHash, settleMs, ranHover, idleSettleMs, ct).ConfigureAwait(false);
                 }
             }
+            LogTurnTiming(turnClock.ElapsedMilliseconds - settleStartMs);
             forceScreenshot = true;
             if (!IsPausedByUser)
             {
@@ -2616,6 +2750,8 @@ public sealed class JarvisOrchestrator : IDisposable
         var undoSummary = _journal.FinishTask();
         if (undoSummary is not null) _state.ShowUndoChip(undoSummary);
         _cues.Play(SoundCue.Done);
+        if (!ct.IsCancellationRequested && string.Equals(command, activeUserCommand, StringComparison.Ordinal))
+            LearnRoute(command, run.Outcome == TaskRunOutcome.Completed, lastOpenedUrl, executedOps);
     }
 
     private RectD? ResolveCurrentReplyAvoidRect(PointD? lastAction, SizeD screenSize)
@@ -3804,6 +3940,7 @@ public sealed class JarvisOrchestrator : IDisposable
             if (mem.Kind == MemoryCommandKind.ForgetAll)
             {
                 _memory.Clear();
+                _routes.Clear();
                 _state.ShowReply("Cleared personal memory.", 2.5);
             }
             else if (mem.Fact is not null)

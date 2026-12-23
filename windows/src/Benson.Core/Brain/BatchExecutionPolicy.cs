@@ -25,6 +25,14 @@ public static class BatchExecutionPolicy
     public const string UnchangedClickBeforeKeysNote =
         "ERR click: changed nothing on screen, so the following keys were not sent. If the target was already focused or selected, send the keys without clicking again; otherwise re-check the target.";
 
+    public const string BlindPointNote =
+        "not executed: this batch opened a page or app after the screenshot, so these coordinates belong to the old screen. Use `press` with the visible name, or look at the new screen first.";
+
+    /// <summary>A coordinate chosen from the screenshot means nothing once an earlier step of the same batch replaced the screen.</summary>
+    public static bool IsBlindPoint(ActionStep step, bool openedSomethingInBatch) =>
+        openedSomethingInBatch && step.X.HasValue && step.Y.HasValue &&
+        (step.Op is "click" or "double_click" or "right_click" or "hover" or "drag");
+
     public static string ResultLine(string op, string detail, bool failed) =>
         $"{(failed ? "ERR" : "OK")} {op}: {detail}";
 

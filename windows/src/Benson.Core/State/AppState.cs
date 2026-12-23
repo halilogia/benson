@@ -1296,6 +1296,8 @@ public sealed class AppState : INotifyPropertyChanged
             DateTimeOffset.Now, run, elapsed, estimatedUsd, model);
     }
 
+    public bool LearnRoutes => _settings.LearnRoutes;
+
     private const long MaxTestLogBytes = 20 * 1024 * 1024;
     private readonly object _testLogLock = new();
 

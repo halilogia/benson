@@ -68,11 +68,17 @@ Bu dosya, `kenveroworks/benson` üzerine yapılan (`halilogia/benson`) Türkçe 
 - `Logs\runs.csv`: aynı ölçümlerin kalıcı kaydı ve kullanılan model. **Komut metni yazılmaz.**
 - `Logs\test.log`: yalnız `settings.json` içinde `"TestLogging": true` ise yazılır (varsayılan kapalı). Bütün kayıt satırlarını ve her model adımının süre, token, maliyet ve eylemlerini tutar. Komut metnini içerir, klavyeyle yazılan metnin yalnız uzunluğunu yazar.
 
-### F. Birim Testleri ve Proje Kuralları
+### F. Daha Az Model Turu
+- **Toplu adım:** model öngördüğü bütün adımları tek yanıtta yollar. Sayfa veya uygulama açan adımdan sonra Benson yeni ekranı kendisi bekler ve okur; güvenlik ve onay kontrolü yeni sayfaya göre yapılır. Eski ekran görüntüsünden seçilmiş koordinata tıklanmaz.
+- **Son kontrol:** model `done` ile birlikte görünmesi gereken yazıyı (`expect`) verir, Benson ekranda arar. Yazı görünürse ek tur yoktur; görünmezse iş bir kez modele döner. Önceden ekranda olan yazı kanıt sayılmaz.
+- **Öğrenilen adresler:** yalnız gezinmeden oluşan ve başarıyla biten komutun son adresi `%LOCALAPPDATA%\Benson\routes.json` dosyasına komut metniyle birlikte yazılır, yalnız bu bilgisayarda durur ve benzer komutta modele ipucu olarak gider. Gizli pencereler, sorgu içeren adresler ve uzun numaralı (tek gönderi, sipariş) sayfalar kaydedilmez. `hafızanı sil` bunları da siler; `settings.json` içinde `"LearnRoutes": false` kapatır.
+- **Süre dökümü:** `test.log` her turda ekran okuma, adım ve bekleme sürelerini ayrı yazar.
+
+### G. Birim Testleri ve Proje Kuralları
 - **Testler:** `windows/src/Benson.Tests/TurkishSupportTests.cs` ve `windows/src/Benson.Tests/SttAccuracyTests.cs` (`tr-TR` varsayılanı ve `TurkishWhisper` metadata kontrolleri dahil).
 - **Proje kural dosyası:** `AGENTS.md` (İngilizce).
 
-### G. OpenRouter Modellerinde Düşük Düşünme Ayarı
+### H. OpenRouter Modellerinde Düşük Düşünme Ayarı
 - **Dosya:** `windows/src/Benson.Core/Networking/CustomOpenAIClient.cs`.
 - En düşük düşünme ayarında Claude dışındaki OpenRouter modellerine hiçbir ayar gitmiyordu; bazı modellerin varsayılanı `max` olduğu için "en hızlı" ayar en yavaş hâle geliyordu. Artık `none` gönderilir; model reddederse `minimal`, zorunlu araç seçimini reddederse `auto` denenir ve sonuç uygulama açık kaldıkça hatırlanır.
 - Sahte sunucuyla test edildi, gerçek Muse ile denenmedi.

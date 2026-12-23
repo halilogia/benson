@@ -159,7 +159,7 @@ public sealed class HeadlessRunTests
     /// A loopback OpenAI-compatible endpoint that answers every turn with the plan from <paramref name="plan"/>.
     /// Streaming requests get HTTP 400, which makes the client fall back to plain JSON responses.
     /// </summary>
-    private sealed class FakeModelServer : IDisposable
+    internal sealed class FakeModelServer : IDisposable
     {
         private readonly HttpListener _listener = new();
         private readonly Func<int, string> _plan;
@@ -177,6 +177,7 @@ public sealed class HeadlessRunTests
 
         public string BaseUrl { get; }
         public int Turns => Volatile.Read(ref _turns);
+        public string LastBody { get; private set; } = string.Empty;
 
         private static int FreePort()
         {
@@ -199,6 +200,7 @@ public sealed class HeadlessRunTests
                     using var reader = new StreamReader(ctx.Request.InputStream, Encoding.UTF8);
                     string body = await reader.ReadToEndAsync();
                     bool stream = body.Contains("\"stream\":true", StringComparison.Ordinal);
+                    LastBody = body;
                     byte[] bytes;
                     if (stream)
                     {
@@ -306,7 +308,7 @@ public sealed class HeadlessRunTests
 
     // ---------------- stubs ----------------
 
-    private sealed class StubAx : IAccessibilityEngine
+    internal class StubAx : IAccessibilityEngine
     {
         public bool HasPermission => true;
         public bool IsSecureInputEnabled() => false;
@@ -330,7 +332,7 @@ public sealed class HeadlessRunTests
         public void ActivateWindow(IntPtr hwnd, string? processName = null) { }
     }
 
-    private sealed class StubInput : IInputInjector
+    internal class StubInput : IInputInjector
     {
 #pragma warning disable CS0067
         public event Action? DoubleEscapeAbort;
@@ -370,7 +372,7 @@ public sealed class HeadlessRunTests
         public void Dispose() { }
     }
 
-    private sealed class StubVision : IScreenVisionEngine
+    internal sealed class StubVision : IScreenVisionEngine
     {
         private int _hash;
         public bool HasPermission => true;
@@ -398,7 +400,7 @@ public sealed class HeadlessRunTests
         public void Dispose() { }
     }
 
-    private sealed class StubTools : ISystemToolsEngine
+    internal class StubTools : ISystemToolsEngine
     {
         public string DefaultBrowserName() => "Firefox";
         public Task<ToolExecResult> OpenAppAsync(string nameOrPath, IReadOnlySet<string>? excludedAppNames = null, CancellationToken ct = default) => Task.FromResult(new ToolExecResult(true, "ok"));

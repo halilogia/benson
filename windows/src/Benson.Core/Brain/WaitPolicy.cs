@@ -13,12 +13,17 @@ public static class WaitPolicy
     /// <summary>Bounds for local condition polling (<c>wait_for</c> and per-step <c>expect</c>).</summary>
     public const int DefaultWaitForTimeoutMs = 3000;
     public const int DefaultExpectTimeoutMs = 2500;
+    /// <summary>A page or app needs longer to appear than a click needs to take effect.</summary>
+    public const int DefaultOpenExpectTimeoutMs = 5000;
     public const int MinTimeoutMs = 200;
     public const int MaxTimeoutMs = 15000;
     public const int PollIntervalMs = 200;
 
     public static int ClampedWaitMs(int? requestedMs) =>
         Math.Clamp(requestedMs ?? DefaultWaitMs, MinWaitMs, MaxWaitMs);
+
+    public static int DefaultExpectTimeoutFor(string op) =>
+        op is "open_url" or "open_app" ? DefaultOpenExpectTimeoutMs : DefaultExpectTimeoutMs;
 
     public static int ClampedTimeout(int? requestedMs, int defaultMs) =>
         Math.Clamp(requestedMs ?? defaultMs, MinTimeoutMs, MaxTimeoutMs);

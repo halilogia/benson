@@ -19,6 +19,7 @@ These rules apply to agents and contributors working in this fork (`halilogia/be
 
 - **Turkish local phrases (`TurkishCommands.cs`):** match whole phrases only and map media phrases onto the existing English command, so both languages share one execution path. Do not grow a personal alias list; unrecognized input goes to the model.
 - **Run history:** every command goes through `AppState.RecordRun`. `runs.csv` must never contain command text.
+- **Batches across a page load:** after `open_url`/`open_app` the next step must see the new screen (`ReadOpenedScreenAsync`), so the safety gate judges the new page and old coordinates are refused. `routes.json` holds command text and stays local; learn only through `LearnedRoutes.LearnableAddress`.
 
 ## 3. Local Offline Turkish Whisper (`Sherpa-ONNX`)
 - `TurkishStreaming` (mihu `turkish-stt-66m-v2`) is the default Turkish model. It is a streaming transducer: decode it through `StreamingSpeechDecoder`, never `OfflineRecognizer`. Its license requires the visible "Powered by mihu" credit; never commit or redistribute the weights.

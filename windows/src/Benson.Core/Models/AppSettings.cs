@@ -69,6 +69,8 @@ public sealed class AppSettings
     public bool ScreenshotEveryTurn { get; set; } = true;
     /// <summary>Off by default: keeps every log line plus one line per model step in <c>Logs\test.log</c>, command text included.</summary>
     public bool TestLogging { get; set; }
+    /// <summary>Remember the page address a navigation command ended on (<c>routes.json</c>, local only).</summary>
+    public bool LearnRoutes { get; set; } = true;
     public bool SnapNearMissClicks { get; set; } = true;
     public bool NumberedMarksForCustomModels { get; set; } = false;
     public bool UseDeepEscalation { get; set; } = false;

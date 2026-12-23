@@ -286,6 +286,10 @@ public static class IdleTurnPolicy
         return true;
     }
 
+    /// <summary>A successful-looking turn spent on nothing but <c>wait_for</c>/<c>wait_ms</c>: the wait belonged to the step before it.</summary>
+    public static bool IsWaitOnly(ModelPlanResponse plan) =>
+        !plan.Done && plan.Actions.Count > 0 && plan.Actions.All(a => a.Op is "wait_for" or "wait_ms");
+
     /// <summary>
     /// <paramref name="streak"/> counts consecutive observe-only turns including this one.
     /// </summary>
